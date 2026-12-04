@@ -7,12 +7,12 @@ use crate::resolver::resolver_error::ResolverError as Error;
 use std::collections::HashMap;
 
 use crate::expressions::Statement::{
-    Break, ClassDeclaration, Declaration, Expression, FunctionDeclaration,
-    Group, If, Print, Return, While,
+    Break, Class, Declaration, Expression, Function, Group, If, Print, Return,
+    While,
 };
 use crate::expressions::{
-    Assignment, Binary, Call, Class, Expr, ExprKind, FunctionKind,
-    FunctionType, Get, Logical, Set, Statement, Unary,
+    Assignment, Binary, Call, ClassDeclaration, Expr, ExprKind,
+    FunctionDeclaration, FunctionKind, Get, Logical, Set, Statement, Unary,
 };
 
 #[derive(Debug)]
@@ -61,6 +61,7 @@ enum FunctionState {
 enum ClassState {
     None,
     Class,
+    Subclass,
 }
 
 pub struct Resolver<'a> {
@@ -164,7 +165,7 @@ impl<'a> Resolver<'a> {
                 value
             }
             Expression(expr) | Print(expr) => self.resolve_expression(expr),
-            FunctionDeclaration(function) => {
+            Function(function) => {
                 self.resolve_function(function, FunctionState::Function)
             }
             Group(statements) => {
@@ -205,7 +206,7 @@ impl<'a> Resolver<'a> {
                 locals.extend(self.resolve_statement(body)?);
                 Ok(locals)
             }
-            ClassDeclaration(class) => self.resolve_class(class),
+            Class(class) => self.resolve_class(class),
         }
     }
 
@@ -274,24 +275,32 @@ impl<'a> Resolver<'a> {
                 self.resolve_expression(object)
             }
             ExprKind::This(binding) => {
-                if matches!(self.current_class_state, ClassState::Class) {
+                if matches!(self.current_class_state, ClassState::None) {
+                    Err(Error::ThisOutsideOfClass(binding.span))
+                } else {
                     Ok(self
                         .resolve_local(binding.name)
                         .map_or_else(HashMap::new, |depth| {
                             HashMap::from([(binding.clone(), depth)])
                         }))
-                } else {
-                    Err(Error::ThisOutsideOfClass(binding.span))
                 }
             }
             ExprKind::Super { binding, .. } => {
+                if matches!(self.current_class_state, ClassState::None) {
+                    return Err(Error::SuperUsedOutsideOfClass(binding.span));
+                } else if matches!(self.current_class_state, ClassState::Class)
+                {
+                    return Err(Error::SuperUsedOutsideOfSubclass(
+                        binding.span,
+                    ));
+                }
                 let mut lookup_map = self
                     .resolve_local(binding.name)
                     .map_or_else(HashMap::new, |depth| {
                         HashMap::from([(binding.clone(), depth)])
                     });
 
-                let binding = VariableBinding {
+                let this_binding = VariableBinding {
                     span: binding.span,
                     name: "this",
                 };
@@ -299,7 +308,7 @@ impl<'a> Resolver<'a> {
                     .resolve_local("this")
                     .expect("If super is defined, this must be too");
 
-                lookup_map.insert(binding, depth);
+                lookup_map.insert(this_binding, depth);
 
                 Ok(lookup_map)
             }
@@ -308,7 +317,7 @@ impl<'a> Resolver<'a> {
 
     fn resolve_function(
         &mut self,
-        function: &FunctionType<'a>,
+        function: &FunctionDeclaration<'a>,
         function_kind: FunctionState,
     ) -> Result<LookupMap<'a>, Error<'a>> {
         self.declare(function.binding.clone())?;
@@ -337,21 +346,21 @@ impl<'a> Resolver<'a> {
 
     fn resolve_class(
         &mut self,
-        class: &Class<'a>,
+        class: &ClassDeclaration<'a>,
     ) -> Result<LookupMap<'a>, Error<'a>> {
         let enclosing_class_state = self.current_class_state;
         self.current_class_state = ClassState::Class;
 
-        self.declare(class.binding.clone())?;
-        self.define(class.binding.clone());
+        self.declare(class.name.clone())?;
+        self.define(class.name.clone());
 
         let mut fields = HashMap::new();
 
-        if let Some(superclass) = &class.superclass_binding {
-            if superclass.name == class.binding.name {
-                return Err(Error::ClassCantInheritFromItself(
-                    class.binding.span,
-                ));
+        if let Some(superclass) = &class.superclass {
+            self.current_class_state = ClassState::Subclass;
+
+            if *superclass == class.name {
+                return Err(Error::ClassCantInheritFromItself(class.name.span));
             }
             fields.extend(self.resolve_expression(&Expr {
                 span: superclass.span,
@@ -377,7 +386,7 @@ impl<'a> Resolver<'a> {
             fields.extend(self.resolve_function(method, function_state)?);
         }
         self.widen()?;
-        if class.superclass_binding.is_some() {
+        if class.superclass.is_some() {
             self.widen()?;
         }
 

@@ -1,17 +1,8 @@
-use crate::evaluator::environment::{Environment, Frame, VariableBinding};
-use crate::evaluator::evaluation_error::EvaluationError;
+use crate::evaluator::environment::VariableBinding;
 use crate::operator_subset;
 use crate::token::Span;
-use crate::token_type::KeywordToken as KT;
-use crate::token_type::LiteralToken as LT;
-use crate::token_type::TokenType as TT;
 use crate::token_type::TokenTypeSubset;
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::convert::Into;
-use std::fmt;
-use std::fmt::{Display, Formatter};
-use std::rc::Rc;
+use crate::types::{Class, Value};
 
 #[derive(Clone, Debug)]
 pub enum Statement<'a> {
@@ -19,7 +10,7 @@ pub enum Statement<'a> {
         binding: VariableBinding<'a>,
         expression: Option<Expr<'a>>,
     },
-    FunctionDeclaration(FunctionType<'a>),
+    Function(FunctionDeclaration<'a>),
     Expression(Expr<'a>),
     Print(Expr<'a>),
     Group(Vec<Self>),
@@ -36,7 +27,7 @@ pub enum Statement<'a> {
         span: Span,
         value: Option<Expr<'a>>,
     },
-    ClassDeclaration(Class<'a>),
+    Class(ClassDeclaration<'a>),
     Break,
 }
 
@@ -88,23 +79,12 @@ pub enum ExprKind<'a> {
     Call(Call<'a>),
     Get(Get<'a>),
     Set(Set<'a>),
-    Lambda(FunctionType<'a>),
+    Lambda(FunctionDeclaration<'a>),
     This(VariableBinding<'a>),
     Super {
         binding: VariableBinding<'a>,
         target: VariableBinding<'a>,
     },
-}
-
-#[derive(Clone, Debug)]
-pub enum Value<'a> {
-    Function(FunctionValue<'a>),
-    Class(Class<'a>),
-    Instance(Rc<RefCell<Instance<'a>>>),
-    String(String),
-    Number(f64),
-    Boolean(bool),
-    Nil,
 }
 
 #[derive(Clone, Debug)]
@@ -153,26 +133,26 @@ pub struct Set<'a> {
 }
 
 #[derive(Clone, Debug)]
-pub struct FunctionType<'a> {
+pub struct FunctionDeclaration<'a> {
     pub binding: VariableBinding<'a>,
     pub body: FunctionKind<'a>,
     pub params: Vec<VariableBinding<'a>>,
 }
 
-impl<'a> FunctionType<'a> {
-    pub fn bound(
-        &self,
-        instance: Rc<RefCell<Instance<'a>>>,
-    ) -> FunctionValue<'a> {
-        let closure = Frame::new();
-
-        closure.insert("this", Some(Value::Instance(instance)));
-        FunctionValue {
-            function: self.clone(),
-            closure,
-        }
-    }
-}
+// impl<'a> FunctionType<'a> {
+//     pub fn bound(
+//         &self,
+//         instance: Rc<RefCell<Instance<'a>>>,
+//     ) -> FunctionValue<'a> {
+//         let closure = Frame::new();
+//
+//         closure.insert("this", Some(Value::Instance(instance)));
+//         FunctionValue {
+//             function: self.clone(),
+//             closure,
+//         }
+//     }
+// }
 
 #[derive(Clone, Debug)]
 pub enum FunctionKind<'a> {
@@ -182,163 +162,20 @@ pub enum FunctionKind<'a> {
     CustomConstructor(Box<Statement<'a>>),
 }
 
-#[derive(Clone)]
-pub struct FunctionValue<'a> {
-    pub function: FunctionType<'a>,
-    pub closure: Frame<'a>,
-}
-
-impl<'a> FunctionValue<'a> {
-    #[must_use]
-    pub fn new(function: FunctionType<'a>) -> Self {
-        Self {
-            function,
-            closure: Frame::new(),
-        }
-    }
-
-    #[must_use]
-    pub fn bind(&self, instance: Rc<RefCell<Instance<'a>>>) -> Self {
-        let closure = self.closure.clone();
-        closure.insert("this", Some(Value::Instance(instance)));
-        Self {
-            function: self.function.clone(),
-            closure,
-        }
-    }
-}
-
-impl fmt::Debug for FunctionValue<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FunctionValue")
-            .field("function", &self.function)
-            .field("closure", &"{closure}")
-            .finish()
-    }
-}
-
 #[derive(Clone, Debug)]
-pub struct Class<'a> {
-    pub binding: VariableBinding<'a>,
-    pub superclass_binding: Option<VariableBinding<'a>>,
-    pub methods: Vec<FunctionType<'a>>,
-    methods_lookup: HashMap<&'a str, usize>,
+pub struct ClassDeclaration<'a> {
+    pub name: VariableBinding<'a>,
+    pub superclass: Option<VariableBinding<'a>>,
+    pub methods: Vec<FunctionDeclaration<'a>>,
 }
 
-impl<'a> Class<'a> {
-    #[must_use]
-    pub fn new(
-        binding: VariableBinding<'a>,
-        superclass_binding: Option<VariableBinding<'a>>,
-        mut methods: Vec<FunctionType<'a>>,
-    ) -> Self {
-        for func in &mut methods {
-            if func.binding.name == "init"
-                && let FunctionKind::Lox(body) = &func.body
-            {
-                func.body = FunctionKind::CustomConstructor(body.clone());
-            }
-        }
-
-        let methods_lookup = methods
-            .iter()
-            .enumerate()
-            .map(|(index, func)| (func.binding.name, index))
-            .collect::<HashMap<_, _>>();
-
-        Self {
-            binding,
-            superclass_binding,
-            methods,
-            methods_lookup,
-        }
-    }
-    pub fn constructor(&self) -> FunctionValue<'a> {
-        FunctionValue {
-            function: FunctionType {
-                binding: VariableBinding {
-                    span: (0, 0),
-                    name: self.binding.name,
-                },
-                body: FunctionKind::Constructor(self.clone()),
-                params: Vec::new(),
-            },
-            closure: Frame::new(),
-        }
-    }
-
-    fn superclass(
-        &self,
-        env: &Environment<'a>,
-    ) -> Result<Option<Self>, EvaluationError<'a>> {
-        self.superclass_binding
-            .as_ref()
-            .map_or(Ok(None), |binding| {
-                if let Value::Class(class) = env.get(binding)? {
-                    Ok(Some(class))
-                } else {
-                    Err(EvaluationError::SuperClassMustBeClass(binding.span))
-                }
-            })
-    }
-
-    /// # Errors
-    ///
-    /// Returns `Err` if any superclass is not a class, is undefined, or is uninitialised.
-    pub fn find_method(
-        &self,
-        name: &'a str,
-        env: &Environment<'a>,
-    ) -> Result<Option<FunctionType<'a>>, EvaluationError<'a>> {
-        if let Some(index) = self.methods_lookup.get(name) {
-            Ok(Some(self.methods[*index].clone()))
-        } else {
-            self.superclass(env)?.map_or(Ok(None), |superclass| {
-                superclass.find_method(name, env)
-            })
-        }
-    }
-
+impl<'a> ClassDeclaration<'a> {
     #[must_use]
     pub const fn this_binding(&self) -> VariableBinding<'a> {
         VariableBinding {
-            span: self.binding.span,
+            span: self.name.span,
             name: "this",
         }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Instance<'a> {
-    pub class: Class<'a>,
-    pub fields: HashMap<&'a str, Value<'a>>,
-}
-
-impl<'a> Instance<'a> {
-    #[must_use]
-    pub fn new(class: Class<'a>) -> Self {
-        Self {
-            class,
-            fields: HashMap::new(),
-        }
-    }
-
-    /// # Errors
-    ///
-    /// Will error if any of the instance's superclasses are not classes, uninitalised or undefined
-    pub fn get(
-        &self,
-        target: &'a str,
-        env: &Environment<'a>,
-    ) -> Result<Option<Value<'a>>, EvaluationError<'a>> {
-        if let Some(value) = self.fields.get(target) {
-            return Ok(Some(value.clone()));
-        }
-        Ok(self.class.find_method(target, env)?.map(Into::into))
-    }
-
-    pub fn set(&mut self, target: &'a str, value: Value<'a>) {
-        self.fields.insert(target, value);
     }
 }
 
@@ -452,7 +289,7 @@ impl<'a> Expr<'a> {
     }
 
     #[must_use]
-    pub const fn lambda(function: FunctionType<'a>) -> Self {
+    pub const fn lambda(function: FunctionDeclaration<'a>) -> Self {
         Expr {
             span: function.binding.span,
             kind: ExprKind::Lambda(function),
@@ -507,82 +344,5 @@ impl<'a> Expr<'a> {
                 target,
             },
         }
-    }
-}
-
-impl Display for Value<'_> {
-    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        match self {
-            Self::String(value) => {
-                write!(f, "{value}")
-            }
-            Self::Number(value) => write!(f, "{value}"),
-            Self::Boolean(value) => write!(f, "{value}"),
-            Self::Nil => write!(f, "nil"),
-            Self::Function(FunctionValue {
-                function: FunctionType { binding, .. },
-                ..
-            }) => write!(f, "Function<{}>", binding.name),
-            Self::Class(Class { binding, .. }) => {
-                write!(f, "Class<{}>", binding.name)
-            }
-            Self::Instance(instance) => {
-                write!(
-                    f,
-                    "Instance<of {}>",
-                    instance.borrow().class.binding.name
-                )
-            }
-        }
-    }
-}
-
-impl Value<'_> {
-    #[must_use]
-    pub const fn token_types() -> &'static [TT] {
-        &[
-            TT::Literal(LT::String),
-            TT::Keyword(KT::True),
-            TT::Keyword(KT::False),
-            TT::Literal(LT::Number),
-            TT::Keyword(KT::Nil),
-        ]
-    }
-
-    #[must_use]
-    pub const fn type_name(&self) -> &'static str {
-        match self {
-            Self::String(..) => "String",
-            Self::Number(..) => "Number",
-            Self::Boolean(..) => "Boolean",
-            Self::Nil => "nil",
-            Self::Function { .. } => "Function",
-            Self::Class { .. } => "Class",
-            Self::Instance(..) => "Instance",
-        }
-    }
-
-    #[must_use]
-    pub fn cast_to_string(&self) -> String {
-        match self {
-            Self::String(value) => value.clone(),
-            Self::Number(value) => format!("{value}"),
-            Self::Boolean(value) => format!("{value}"),
-            Self::Nil => "nil".to_owned(),
-            Self::Function(..) => "Function".to_owned(),
-            Self::Class(Class { binding, .. }) => binding.name.to_owned(),
-            Self::Instance(instance) => {
-                format!("{} instance", instance.borrow().class.binding.name)
-            }
-        }
-    }
-}
-
-impl<'a> From<FunctionType<'a>> for Value<'a> {
-    fn from(value: FunctionType<'a>) -> Self {
-        Value::Function(FunctionValue {
-            function: value,
-            closure: Frame::new(),
-        })
     }
 }

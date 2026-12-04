@@ -14,6 +14,8 @@ pub enum ResolverError<'a> {
     UnusedValue(VariableBinding<'a>),
     ThisOutsideOfClass(Span),
     ClassCantInheritFromItself(Span),
+    SuperUsedOutsideOfClass(Span),
+    SuperUsedOutsideOfSubclass(Span),
 }
 
 impl<'a> ResolverError<'a> {
@@ -34,7 +36,9 @@ impl<'a> ResolverError<'a> {
             | Self::ReturnFromInit(span)
             | Self::UnusedValue(VariableBinding { span, .. })
             | Self::ThisOutsideOfClass(span)
-            | Self::ClassCantInheritFromItself(span) => Some(*span),
+            | Self::ClassCantInheritFromItself(span)
+            | Self::SuperUsedOutsideOfClass(span)
+            | Self::SuperUsedOutsideOfSubclass(span) => Some(*span),
             Self::Group(..) => None,
         }
     }
@@ -62,6 +66,12 @@ impl<'a> ResolverError<'a> {
             }
             Self::ClassCantInheritFromItself(..) => {
                 "A class can't inherit from itself".to_owned()
+            }
+            Self::SuperUsedOutsideOfClass(..) => {
+                "Can't use 'super' outside of a class.".to_owned()
+            }
+            Self::SuperUsedOutsideOfSubclass(..) => {
+                "Can't use 'super' in a class with no superclass.".to_owned()
             }
         }
     }

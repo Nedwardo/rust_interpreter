@@ -1,28 +1,21 @@
-use crate::{
-    evaluator::environment::{Frame, VariableBinding},
-    expressions::FunctionValue,
-};
+use crate::evaluator::environment::VariableBinding;
+use crate::types::{FunctionValue, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{
-    evaluator::environment::Environment,
-    expressions::{FunctionKind, FunctionType, Value},
-};
+use crate::evaluator::environment::Environment;
+use crate::expressions::{FunctionDeclaration, FunctionKind};
 
 pub fn define_globals(environment: &Environment<'_>) {
     environment.add_global(
         "clock",
-        Value::Function(FunctionValue {
-            function: FunctionType {
-                body: FunctionKind::Rust(clock),
-                params: Vec::new(),
-                binding: VariableBinding {
-                    name: "clock",
-                    span: (0, 0),
-                },
+        Value::Function(FunctionValue::new(FunctionDeclaration {
+            body: FunctionKind::Rust(clock),
+            params: Vec::new(),
+            binding: VariableBinding {
+                name: "clock",
+                span: (0, 0),
             },
-            closure: Frame::new(),
-        }),
+        })),
     );
 }
 

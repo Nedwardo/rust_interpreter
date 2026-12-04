@@ -2,20 +2,19 @@ pub mod parser_error;
 use crate::error_utils::StageError;
 use crate::evaluator::environment::VariableBinding;
 use crate::expressions::BinaryOperator as BinaryOp;
-use crate::expressions::Class;
-use crate::expressions::ExprKind;
-use crate::expressions::FunctionKind;
-use crate::expressions::Get;
 use crate::expressions::LogicalOperator as LogicalOp;
-use crate::expressions::{Expr, FunctionType, Statement, Value};
+use crate::expressions::{
+    ClassDeclaration, Expr, ExprKind, FunctionDeclaration, FunctionKind, Get,
+    Statement,
+};
 use crate::operator_subset;
 use crate::parser::parser_error::ParserError as Error;
-use crate::token::Span;
-use crate::token::Token;
+use crate::token::{Span, Token};
 use crate::token_type::KeywordToken as KT;
 use crate::token_type::LiteralToken as LT;
 use crate::token_type::TokenType as TT;
 use crate::token_type::TokenTypeSubset;
+use crate::types::Value;
 use log::debug;
 use std::iter::Peekable;
 use std::vec::IntoIter;
@@ -261,12 +260,14 @@ impl<'a> Parser<'a> {
             debug!("Eating func");
             let span = self.tokens.consume_identifier_span()?;
             let binding = VariableBinding::from_span(span, self.source);
-            methods.push(self.function(binding)?);
+            methods.push(self.function(binding, true)?);
         }
         self.tokens.consume_if(KT::RightBrace)?;
-        Ok(Statement::ClassDeclaration(Class::new(
-            name, superclass, methods,
-        )))
+        Ok(Statement::Class(ClassDeclaration {
+            name,
+            superclass,
+            methods,
+        }))
     }
 
     fn function_declaration(
@@ -278,13 +279,14 @@ impl<'a> Parser<'a> {
         if is_named {
             let span = self.tokens.consume_identifier_span()?;
             let binding = VariableBinding::from_span(span, self.source);
-            Ok(Statement::FunctionDeclaration(self.function(binding)?))
+            Ok(Statement::Function(self.function(binding, false)?))
         } else {
             Ok(Statement::Expression(Expr::lambda(self.function(
                 VariableBinding {
                     span,
                     name: "lambda",
                 },
+                false,
             )?)))
         }
     }
@@ -292,7 +294,8 @@ impl<'a> Parser<'a> {
     fn function(
         &mut self,
         binding: VariableBinding<'a>,
-    ) -> Result<FunctionType<'a>, Error> {
+        class_function: bool,
+    ) -> Result<FunctionDeclaration<'a>, Error> {
         self.tokens.consume_if(KT::LeftParen)?;
 
         let mut params = Vec::new();
@@ -309,10 +312,15 @@ impl<'a> Parser<'a> {
         self.tokens.consume_if(KT::RightParen)?;
         self.tokens.consume_if(KT::LeftBrace)?;
         let body = Box::new(self.block()?);
-        Ok(FunctionType {
+        let kind = if class_function && binding.name == "init" {
+            FunctionKind::CustomConstructor
+        } else {
+            FunctionKind::Lox
+        };
+        Ok(FunctionDeclaration {
             binding,
             params,
-            body: FunctionKind::Lox(body),
+            body: kind(body),
         })
     }
 
@@ -517,10 +525,13 @@ impl<'a> Parser<'a> {
             let token = self.tokens.consume_if(KT::RightParen)?;
             Expr::grouping(Box::new(inner), token.span)
         } else if let Ok(token) = self.tokens.consume_if(KT::Fun) {
-            Expr::lambda(self.function(VariableBinding {
-                span: token.span,
-                name: "lambda",
-            })?)
+            Expr::lambda(self.function(
+                VariableBinding {
+                    span: token.span,
+                    name: "lambda",
+                },
+                false,
+            )?)
         } else {
             return Err(self.tokens.failed_to_match());
         };
@@ -552,7 +563,7 @@ impl<'a> Parser<'a> {
             let target_span = self.tokens.consume_identifier_span()?;
             let target_binding = VariableBinding {
                 span: target_span,
-                name: &self.source[token.span.0..token.span.1],
+                name: &self.source[target_span.0..target_span.1],
             };
 
             Ok(Expr::super_expr(span, target_binding))

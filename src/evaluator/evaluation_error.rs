@@ -3,9 +3,9 @@ use std::rc::Rc;
 
 use crate::error_utils::StageError;
 use crate::evaluator::environment::VariableBinding;
-use crate::expressions::{BinaryOperator, Class, UnaryOperator};
-use crate::expressions::{Instance, Value};
+use crate::expressions::{BinaryOperator, UnaryOperator};
 use crate::token::Span;
+use crate::types::{Class, Instance, Value};
 
 const STAGE: &str = "Evaluation";
 

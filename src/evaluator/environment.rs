@@ -5,8 +5,8 @@ use crate::evaluator::evaluation_error::EvaluationError::{
     UndefinedVariable, UninitialisedVariable,
 };
 use crate::evaluator::globals::define_globals;
-use crate::expressions::Value;
 use crate::token::Span;
+use crate::types::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
@@ -81,6 +81,41 @@ impl Debug for Frame<'_> {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct Closure<'a> {
+    frames: Vec<Frame<'a>>,
+}
+
+impl<'a> Closure<'a> {
+    pub fn new() -> Self {
+        Self {
+            frames: vec![Frame::new()],
+        }
+    }
+
+    pub fn narrow(&mut self) {
+        self.frames.push(Frame::new());
+    }
+
+    pub fn insert(&self, key: &'a str, value: Option<Value<'a>>) {
+        if let Some(frame) = self.frames.last() {
+            frame.insert(key, value);
+        }
+    }
+
+    pub const fn size(&self) -> usize {
+        self.frames.len()
+    }
+}
+
+impl<'a> From<Frame<'a>> for Closure<'a> {
+    fn from(value: Frame<'a>) -> Self {
+        Self {
+            frames: vec![value],
+        }
+    }
+}
+
 pub struct Environment<'a> {
     frames: Vec<Frame<'a>>,
     locals: LookupMap<'a>,
@@ -109,14 +144,19 @@ impl<'a> Environment<'a> {
         self.frames.push(Frame::new());
     }
 
-    pub fn push(&mut self, frame: Frame<'a>) {
+    pub fn push(&mut self, closure: Closure<'a>) {
         trace!("Entering func");
-        self.frames.push(frame);
+        self.frames.extend(closure.frames);
     }
 
     pub fn pop(&mut self) -> Option<Frame<'a>> {
         trace!("Popping");
         self.frames.pop()
+    }
+
+    pub fn pop_x(&mut self, count: usize) {
+        trace!("Popping {count}");
+        self.frames.truncate(self.frames.len() - count);
     }
 
     pub fn top(&self) -> &Frame<'a> {

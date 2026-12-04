@@ -7,8 +7,7 @@ mod globals;
 use std::fmt::Write;
 use std::rc::Rc;
 
-use crate::evaluator::environment::Environment;
-use crate::evaluator::environment::VariableBinding;
+use crate::evaluator::environment::{Environment, VariableBinding};
 use crate::evaluator::evaluation_error::EvaluationError as Error;
 use crate::evaluator::evaluation_error::EvaluationError::{
     Break, IncorrectArgumentCount, NonFunctionCalled,
@@ -18,15 +17,13 @@ use crate::evaluator::evaluation_error::EvaluationError::{
 };
 
 use crate::evaluator::environment::LookupMap;
-use crate::expressions::FunctionValue;
-use crate::expressions::Get;
-use crate::expressions::Instance;
-use crate::expressions::Set;
 use crate::expressions::{
-    Binary, BinaryOperator, Call, Expr, ExprKind, FunctionKind, FunctionType,
-    Logical, LogicalOperator, Statement, Unary, UnaryOperator, Value,
+    Binary, BinaryOperator, Call, ClassDeclaration, Expr, ExprKind,
+    FunctionDeclaration, FunctionKind, Get, Logical, LogicalOperator, Set,
+    Statement, Unary, UnaryOperator,
 };
 use crate::token::Span;
+use crate::types::{Class, FunctionValue, Instance, Value};
 
 pub fn evaluate<'a, W: Write + Debug>(
     statements: &Vec<Statement<'a>>,
@@ -102,7 +99,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                     self.env.define(binding, None);
                 }
             }
-            Statement::FunctionDeclaration(declaration) => {
+            Statement::Function(declaration) => {
                 trace!("Function Declaration");
                 self.env.define(
                     &declaration.binding,
@@ -160,20 +157,46 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                     value: return_value,
                 });
             }
-            Statement::ClassDeclaration(class) => {
-                trace!("Class Declaration");
+            Statement::Class(class_decl) => {
+                trace!("Class Declaration - {:?}", class_decl.name);
+                let class = self.define_class(class_decl)?;
+
                 self.env
-                    .define(&class.binding, Some(Value::Class(class.clone())));
+                    .define(&class.binding.clone(), Some(Value::Class(class)));
             }
         }
         Ok(None)
     }
 
-    fn define_function(&self, function: &FunctionType<'a>) -> Value<'a> {
+    fn define_function(&self, function: &FunctionDeclaration<'a>) -> Value<'a> {
         Value::Function(FunctionValue {
             function: function.clone(),
-            closure: self.env.top().clone(),
+            closure: self.env.top().clone().into(),
         })
+    }
+
+    fn define_class(
+        &self,
+        class_decl: &ClassDeclaration<'a>,
+    ) -> Result<Class<'a>, Error<'a>> {
+        let superclass =
+            if let Some(superclass_binding) = &class_decl.superclass {
+                if let Value::Class(superclass) =
+                    self.env.get(superclass_binding)?
+                {
+                    Some(Box::new(superclass))
+                } else {
+                    return Err(SuperClassMustBeClass(superclass_binding.span));
+                }
+            } else {
+                None
+            };
+
+        Ok(Class::new(
+            class_decl.name.clone(),
+            superclass,
+            &class_decl.methods,
+        ))
     }
 
     fn visit(&mut self, expr: &Expr<'a>) -> Result<Value<'a>, Error<'a>> {
@@ -210,6 +233,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
             ExprKind::Set(set) => self.visit_set(set),
             ExprKind::This(binding) => self.env.get(binding),
             ExprKind::Super { binding, target } => {
+                trace!("Eval'ing Super - {}.{}", binding.name, target.name);
                 let Value::Class(superclass) = self.env.get(binding)? else {
                     return Err(SuperClassMustBeClass(binding.span));
                 };
@@ -222,7 +246,11 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                     unreachable!("This to be bound by the resolver");
                 };
 
-                let method = superclass.find_method(target.name, &self.env)?;
+                trace!("Found super class: {superclass:?}");
+
+                let method = superclass.find_method(target.name);
+
+                trace!("Running method {method:?}");
 
                 method.map_or_else(
                     || {
@@ -231,7 +259,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                             target: target.clone(),
                         })
                     },
-                    |method| Ok(Value::Function(method.bound(instance))),
+                    |method| Ok(Value::Function(method.bind(instance))),
                 )
             }
         }
@@ -357,7 +385,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
         span: Span,
     ) -> Result<Value<'a>, Error<'a>> {
         let func = function_value.function;
-        let closure = &function_value.closure;
+        let closure = function_value.closure.clone();
 
         if arguments.len() != func.params.len() {
             return Err(IncorrectArgumentCount {
@@ -372,7 +400,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
             FunctionKind::Constructor(class) => {
                 let instance = Rc::new(RefCell::new(Instance::new(class)));
                 let Some(Value::Function(init)) =
-                    instance.borrow_mut().get("init", &self.env)?
+                    instance.borrow_mut().get("init")
                 else {
                     return Ok(Value::Instance(instance));
                 };
@@ -385,15 +413,21 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 Ok(Value::Instance(instance))
             }
             FunctionKind::Lox(statement) => {
-                self.env.push(closure.clone());
+                let name = func.binding.name;
+                trace!("Calling function - {name}");
+
+                let closure_size = closure.size();
+                self.env.push(closure);
                 self.env.narrow();
 
                 for (name, value) in func.params.iter().zip(arguments) {
                     self.env.define(name, Some(value));
                 }
                 let result = self.eval(&statement);
-                self.env.pop();
-                self.env.pop();
+
+                self.env.pop_x(closure_size + 1);
+
+                trace!("Finished calling {name}");
 
                 match result {
                     Ok(_) => Ok(Value::Nil),
@@ -402,6 +436,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 }
             }
             FunctionKind::CustomConstructor(statement) => {
+                let closure_size = closure.size();
                 self.env.push(closure.clone());
                 self.env.narrow();
 
@@ -412,7 +447,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
 
                 self.env.pop();
                 let instance = self.env.get_local("this");
-                self.env.pop();
+                self.env.pop_x(closure_size);
 
                 match eval_result {
                     Ok(_) | Err(Return { .. }) => {
@@ -435,7 +470,13 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
             });
         };
 
-        let attribute = instance.borrow().get(target.name, &self.env)?.clone();
+        trace!(
+            "Accessing {}.{}",
+            instance.borrow().class.binding.name,
+            target.name
+        );
+
+        let attribute = instance.borrow().get(target.name).clone();
 
         match attribute {
             Some(Value::Function(method)) => {

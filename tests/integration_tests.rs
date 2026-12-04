@@ -8,8 +8,8 @@
 #[cfg(test)]
 mod integration_tests {
 
-    use interpreter::expressions::Value;
     use interpreter::run;
+    use interpreter::types::Value;
 
     #[test]
     fn call_lambda() {
@@ -18,11 +18,8 @@ mod integration_tests {
 
         let result = run(lox_script, &mut output);
 
-        assert_eq!(output, "1\n");
-
-        println!("{result:?}");
-
         assert!(result.unwrap().is_none());
+        assert_eq!(output, "1\n");
     }
 
     #[test]
@@ -40,9 +37,11 @@ mod integration_tests {
 
         let result = run(lox_script, &mut output);
 
-        println!("{result:?}");
-
         assert!(result.unwrap().is_none());
+        assert_eq!(
+            output,
+            "0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n55\n89\n144\n233\n377\n610\n987\n1597\n2584\n4181\n"
+        );
     }
 
     #[test]
@@ -59,16 +58,14 @@ mod integration_tests {
         \
         var counter = makeCounter(); \
         counter(); \
-        counter(); \
-        ";
+        counter();";
 
         let mut output = String::new();
 
         let result = run(lox_script, &mut output);
-        println!("Printing output !!!!: {output:?}");
 
-        assert_eq!(output, "1\n2\n");
         assert!(matches!(result.unwrap().unwrap(), Value::Nil));
+        assert_eq!(output, "1\n2\n");
     }
 
     #[test]
@@ -82,8 +79,8 @@ mod integration_tests {
 
         let result = run(lox_script, &mut output);
 
-        assert_eq!(output, "Hi, Dear Reader!\n");
         assert!(matches!(result.unwrap().unwrap(), Value::Nil));
+        assert_eq!(output, "Hi, Dear Reader!\n");
     }
 
     #[test]
@@ -102,11 +99,8 @@ mod integration_tests {
 
         let result = run(lox_script, &mut output);
 
-        assert_eq!(output, "1\n2\n3\n");
-
-        println!("{result:?}");
-
         assert!(matches!(result.unwrap().unwrap(), Value::Nil));
+        assert_eq!(output, "1\n2\n3\n");
     }
 
     #[test]
@@ -124,8 +118,8 @@ mod integration_tests {
 
         let result = run(lox_script, &mut output);
 
-        assert_eq!(output, "0\n1\n1\n2\n3\n5\n8\n13\n");
         assert!(result.unwrap().is_none());
+        assert_eq!(output, "0\n1\n1\n2\n3\n5\n8\n13\n");
     }
 
     #[test]
@@ -136,8 +130,8 @@ mod integration_tests {
 
         let result = run(lox_script, &mut output);
 
-        assert_eq!(output, "2\n");
         assert!(result.unwrap().is_none());
+        assert_eq!(output, "2\n");
     }
     #[test]
     fn resolving_and_binding() {
@@ -155,8 +149,8 @@ mod integration_tests {
 
         let result = run(lox_script, &mut output);
 
-        assert_eq!(output, "global\nglobal\n");
         assert!(result.unwrap().is_none());
+        assert_eq!(output, "global\nglobal\n");
     }
 
     #[test]
@@ -172,8 +166,8 @@ mod integration_tests {
         let mut output = String::new();
         let result = run(lox_script, &mut output);
 
-        assert_eq!(output, "Crunch crunch crunch!\n");
         assert!(matches!(result.unwrap().unwrap(), Value::Nil));
+        assert_eq!(output, "Crunch crunch crunch!\n");
     }
 
     #[test]
@@ -192,8 +186,8 @@ mod integration_tests {
         let mut output = String::new();
         let result = run(lox_script, &mut output);
 
-        assert_eq!(output, "The German chocolate cake is delicious!\n");
         assert!(matches!(result.unwrap().unwrap(), Value::Nil));
+        assert_eq!(output, "The German chocolate cake is delicious!\n");
     }
 
     #[test]
@@ -210,10 +204,65 @@ mod integration_tests {
         let mut output = String::new();
         let result = run(lox_script, &mut output);
 
+        assert!(result.unwrap().is_none());
         assert_eq!(
             output,
             "Instance<of Foo>\nInstance<of Foo>\nInstance<of Foo>\n"
         );
-        assert!(result.unwrap().is_none());
+    }
+
+    #[test]
+    fn test_inheritance() {
+        let lox_script = "class Doughnut { \
+            cook() { \
+                print \"Fry until golden brown.\"; \
+            } \
+        } \
+        \
+        class BostonCream < Doughnut { \
+            cook() { \
+                super.cook(); \
+                print \"Pipe full of custard and coat with chocolate.\"; \
+            } \
+        } \
+        BostonCream().cook();";
+
+        let mut output = String::new();
+        let result = run(lox_script, &mut output);
+
+        assert!(matches!(result.unwrap().unwrap(), Value::Nil));
+        assert_eq!(
+            output,
+            "Fry until golden brown.\nPipe full of custard and coat with chocolate.\n"
+        );
+    }
+
+    #[test]
+    fn test_super_in_superclass() {
+        let lox_script = "class A { \
+            method() { \
+                print \"A method\"; \
+            } \
+        } \
+        \
+        class B < A { \
+            method() { \
+                print \"B method\"; \
+            } \
+        \
+            test() { \
+                super.method(); \
+            } \
+        } \
+        \
+        class C < B {} \
+        \
+        C().test();";
+
+        let mut output = String::new();
+        let result = run(lox_script, &mut output);
+
+        assert!(matches!(result.unwrap().unwrap(), Value::Nil));
+        assert_eq!(output, "A method\n");
     }
 }
