@@ -94,14 +94,14 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 trace!("Declaration");
                 if let Some(expr) = expression {
                     let value = Some(self.visit(expr)?);
-                    self.env.define(binding, value);
+                    self.env.insert(binding, value);
                 } else {
-                    self.env.define(binding, None);
+                    self.env.insert(binding, None);
                 }
             }
             Statement::Function(declaration) => {
                 trace!("Function Declaration");
-                self.env.define(
+                self.env.insert(
                     &declaration.binding,
                     Some(self.define_function(declaration)),
                 );
@@ -162,7 +162,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 let class = self.define_class(class_decl)?;
 
                 self.env
-                    .define(&class.binding.clone(), Some(Value::Class(class)));
+                    .insert(&class.binding.clone(), Some(Value::Class(class)));
             }
         }
         Ok(None)
@@ -171,7 +171,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
     fn define_function(&self, function: &FunctionDeclaration<'a>) -> Value<'a> {
         Value::Function(FunctionValue {
             function: function.clone(),
-            closure: self.env.top().clone().into(),
+            closure: self.env.stack(),
         })
     }
 
@@ -416,12 +416,12 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 let name = func.binding.name;
                 trace!("Calling function - {name}");
 
-                let closure_size = closure.size();
+                let closure_size = closure.len();
                 self.env.push(closure);
                 self.env.narrow();
 
                 for (name, value) in func.params.iter().zip(arguments) {
-                    self.env.define(name, Some(value));
+                    self.env.insert(name, Some(value));
                 }
                 let result = self.eval(&statement);
 
@@ -436,12 +436,12 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 }
             }
             FunctionKind::CustomConstructor(statement) => {
-                let closure_size = closure.size();
+                let closure_size = closure.len();
                 self.env.push(closure.clone());
                 self.env.narrow();
 
                 for (name, value) in func.params.iter().zip(arguments) {
-                    self.env.define(name, Some(value));
+                    self.env.insert(name, Some(value));
                 }
                 let eval_result = self.eval(&statement);
 

@@ -2,7 +2,7 @@ use crate::expressions::{FunctionDeclaration, FunctionKind};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::evaluator::environment::{Closure, VariableBinding};
+use crate::evaluator::environment::{Stack, VariableBinding};
 use crate::token_type::KeywordToken as KT;
 use crate::token_type::LiteralToken as LT;
 use crate::token_type::TokenType as TT;
@@ -24,7 +24,7 @@ pub enum Value<'a> {
 #[derive(Clone)]
 pub struct FunctionValue<'a> {
     pub function: FunctionDeclaration<'a>,
-    pub closure: Closure<'a>,
+    pub closure: Stack<'a>,
 }
 
 impl<'a> FunctionValue<'a> {
@@ -32,7 +32,7 @@ impl<'a> FunctionValue<'a> {
     pub fn new(function: FunctionDeclaration<'a>) -> Self {
         Self {
             function,
-            closure: Closure::new(),
+            closure: Stack::new(),
         }
     }
 
@@ -71,7 +71,7 @@ impl<'a> Class<'a> {
         superclass: Option<Box<Self>>,
         methods: &[FunctionDeclaration<'a>],
     ) -> Self {
-        let closure = Closure::new();
+        let closure = Stack::new();
         if let Some(superclass) = &superclass {
             closure.insert("super", Some(Value::Class(*superclass.clone())));
         }

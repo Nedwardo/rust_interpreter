@@ -1,5 +1,3 @@
-use log::trace;
-
 use crate::evaluator::evaluation_error::EvaluationError;
 use crate::evaluator::evaluation_error::EvaluationError::{
     UndefinedVariable, UninitialisedVariable,
@@ -81,45 +79,98 @@ impl Debug for Frame<'_> {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Closure<'a> {
-    frames: Vec<Frame<'a>>,
+#[derive(Clone)]
+pub struct Stack<'a> {
+    current: Frame<'a>,
+    children: Vec<Frame<'a>>,
 }
 
-impl<'a> Closure<'a> {
+impl<'a> Stack<'a> {
     pub fn new() -> Self {
         Self {
-            frames: vec![Frame::new()],
+            current: Frame::new(),
+            children: vec![],
         }
     }
 
     pub fn narrow(&mut self) {
-        self.frames.push(Frame::new());
+        self.children.push(Frame::new());
+    }
+
+    pub fn pop(&mut self) -> Option<Frame<'a>> {
+        self.children.pop()
+    }
+
+    fn get(&self, dist: usize) -> &Frame<'a> {
+        if dist == self.len() {
+            &self.current
+        } else {
+            &self.children[self.children.len() - dist - 1]
+        }
+    }
+
+    fn top(&self) -> &Frame<'a> {
+        self.children.last().unwrap_or(&self.current)
+    }
+
+    pub fn truncate(&mut self, count: usize) -> Option<()> {
+        let size = self.children.len();
+        self.children.truncate(self.children.len() - count);
+
+        if count > size { Some(()) } else { None }
+    }
+
+    pub fn get_local(&self, name: &'a str) -> Result<Value<'a>, GetError> {
+        self.top().get(name)
     }
 
     pub fn insert(&self, key: &'a str, value: Option<Value<'a>>) {
-        if let Some(frame) = self.frames.last() {
-            frame.insert(key, value);
-        }
+        self.top().insert(key, value);
     }
 
-    pub const fn size(&self) -> usize {
-        self.frames.len()
+    pub fn insert_at(
+        &self,
+        dist: usize,
+        key: &'a str,
+        value: Option<Value<'a>>,
+    ) {
+        self.get(dist).insert(key, value);
+    }
+
+    pub fn get_at(
+        &self,
+        dist: usize,
+        key: &'a str,
+    ) -> Result<Value<'a>, GetError> {
+        self.get(dist).get(key)
+    }
+
+    pub fn extend(&mut self, other: Self) {
+        self.children.push(other.current);
+        self.children.extend(other.children);
+    }
+
+    pub const fn len(&self) -> usize {
+        self.children.len() + 1
     }
 }
 
-impl<'a> From<Frame<'a>> for Closure<'a> {
-    fn from(value: Frame<'a>) -> Self {
-        Self {
-            frames: vec![value],
+impl Debug for Stack<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        writeln!(f, "Frames: [")?;
+        writeln!(f, "\t{},", self.current)?;
+
+        for frame in &self.children {
+            writeln!(f, "\t{frame},")?;
         }
+        write!(f, "]}}")
     }
 }
 
+#[derive(Debug)]
 pub struct Environment<'a> {
-    frames: Vec<Frame<'a>>,
+    stack: Stack<'a>,
     locals: LookupMap<'a>,
-    globals: Frame<'a>,
 }
 
 #[derive(Debug)]
@@ -132,47 +183,38 @@ impl<'a> Environment<'a> {
     pub fn new(locals: LookupMap<'a>) -> Self {
         let env = Environment {
             locals,
-            frames: Vec::new(),
-            globals: Frame::new(),
+            stack: Stack::new(),
         };
         define_globals(&env);
         env
     }
 
     pub fn narrow(&mut self) {
-        trace!("Narrowing");
-        self.frames.push(Frame::new());
+        self.stack.narrow();
     }
 
-    pub fn push(&mut self, closure: Closure<'a>) {
-        trace!("Entering func");
-        self.frames.extend(closure.frames);
+    pub fn push(&mut self, closure: Stack<'a>) {
+        self.stack.extend(closure);
     }
 
-    pub fn pop(&mut self) -> Option<Frame<'a>> {
-        trace!("Popping");
-        self.frames.pop()
+    pub fn pop(&mut self) {
+        self.stack.pop();
     }
 
     pub fn pop_x(&mut self, count: usize) {
-        trace!("Popping {count}");
-        self.frames.truncate(self.frames.len() - count);
+        self.stack.truncate(count);
     }
 
-    pub fn top(&self) -> &Frame<'a> {
-        self.frames.last().map_or(&self.globals, |frame| frame)
+    pub fn stack(&self) -> Stack<'a> {
+        self.stack.clone()
     }
 
-    pub fn define(
-        &mut self,
+    pub fn insert(
+        &self,
         binding: &VariableBinding<'a>,
         value: Option<Value<'a>>,
     ) {
-        if let Some(frame) = self.frames.last_mut() {
-            frame.insert(binding.name, value);
-        } else {
-            self.globals.insert(binding.name, value);
-        }
+        self.stack.insert(binding.name, value);
     }
 
     pub fn update(
@@ -180,15 +222,13 @@ impl<'a> Environment<'a> {
         binding: &VariableBinding<'a>,
         value: Value<'a>,
     ) -> Result<(), ()> {
-        let frame_size = self.frames.len();
         let distance = self.locals.get(binding);
 
         if let Some(dist) = distance {
-            self.frames[frame_size - dist - 1]
-                .insert(binding.name, Some(value));
+            self.stack.insert_at(*dist, binding.name, Some(value));
             Ok(())
-        } else if self.globals.contains_key(binding.name) {
-            self.globals.insert(binding.name, Some(value));
+        } else if self.stack.current.contains_key(binding.name) {
+            self.stack.current.insert(binding.name, Some(value));
             Ok(())
         } else {
             Err(())
@@ -202,10 +242,8 @@ impl<'a> Environment<'a> {
         let distance = self.locals.get(binding);
         distance
             .map_or_else(
-                || self.globals.get(binding.name),
-                |dist| {
-                    self.frames[self.frames.len() - dist - 1].get(binding.name)
-                },
+                || self.stack.current.get(binding.name),
+                |dist| self.stack.get_at(*dist, binding.name),
             )
             .map_err(|err| match err {
                 GetError::Undefined => UndefinedVariable(binding.clone()),
@@ -216,22 +254,10 @@ impl<'a> Environment<'a> {
     }
 
     pub fn get_local(&self, name: &'a str) -> Result<Value<'a>, GetError> {
-        self.frames[self.frames.len() - 1].get(name)
+        self.stack.top().get(name)
     }
 
     pub fn add_global(&self, name: &'a str, value: Value<'a>) {
-        self.globals.insert(name, Some(value));
-    }
-}
-
-impl Display for Environment<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        writeln!(f, "Env{{")?;
-        writeln!(f, "Globals: {},\nFrames: [", self.globals)?;
-
-        for frame in &self.frames {
-            writeln!(f, "\t{frame},")?;
-        }
-        write!(f, "]}}")
+        self.stack.current.insert(name, Some(value));
     }
 }

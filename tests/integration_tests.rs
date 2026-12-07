@@ -265,4 +265,24 @@ mod integration_tests {
         assert!(matches!(result.unwrap().unwrap(), Value::Nil));
         assert_eq!(output, "A method\n");
     }
+
+    #[test]
+    fn test_closures_work_with_multiple_levels() {
+        let lox_script = "fun outer() { \
+        var a = \"outer\"; \
+        { \
+            fun inner() { print a; }  \
+                return inner; \
+            } \
+        } \
+        var f = outer(); \
+        fun caller() { var a = \"caller\"; f(); } \
+        caller();";
+
+        let mut output = String::new();
+        let result = run(lox_script, &mut output);
+
+        assert!(matches!(result.unwrap().unwrap(), Value::Nil));
+        assert_eq!(output, "outer\n");
+    }
 }
