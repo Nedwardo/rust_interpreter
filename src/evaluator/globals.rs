@@ -25,6 +25,6 @@ fn clock(_: Vec<Value>) -> Value {
         .duration_since(UNIX_EPOCH)
         .expect("Time should go forwards");
     let milliseconds = (unix_time.as_secs() * 1000) as f64
-        + f64::from(unix_time.subsec_millis()) / 1_000_000.0;
+        + f64::from(unix_time.subsec_millis());
     Value::Number(milliseconds)
 }
