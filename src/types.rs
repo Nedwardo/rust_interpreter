@@ -104,7 +104,9 @@ impl<'a> Class<'a> {
                 name: self.binding.name,
             },
             body: FunctionKind::Constructor(self.clone()),
-            params: Vec::new(),
+            params: self
+                .find_method("init")
+                .map_or_else(Vec::new, |init| init.function.params.clone()),
         })
     }
 

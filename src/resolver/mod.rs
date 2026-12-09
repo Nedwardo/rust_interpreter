@@ -271,8 +271,9 @@ impl<'a> Resolver<'a> {
                 self.resolve_expression(object)
             }
             ExprKind::Set(Set { object, value, .. }) => {
-                self.resolve_expression(value)?;
-                self.resolve_expression(object)
+                let mut locals = self.resolve_expression(value)?;
+                locals.extend(self.resolve_expression(object)?);
+                Ok(locals)
             }
             ExprKind::This(binding) => {
                 if matches!(self.current_class_state, ClassState::None) {
