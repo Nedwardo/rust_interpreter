@@ -161,18 +161,20 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 trace!("Class Declaration - {:?}", class_decl.name);
                 let class = self.define_class(class_decl)?;
 
-                self.env
-                    .insert(&class.binding.clone(), Some(Value::Class(class)));
+                self.env.insert(
+                    &class.binding.clone(),
+                    Some(Value::Class(Rc::new(class))),
+                );
             }
         }
         Ok(None)
     }
 
     fn define_function(&self, function: &FunctionDeclaration<'a>) -> Value<'a> {
-        Value::Function(FunctionValue {
+        Value::Function(Rc::new(FunctionValue {
             function: function.clone(),
             closure: self.env.stack(),
-        })
+        }))
     }
 
     fn define_class(
@@ -182,9 +184,9 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
         let superclass =
             if let Some(superclass_binding) = &class_decl.superclass {
                 if let Value::Class(superclass) =
-                    self.env.get(superclass_binding)?
+                    self.env.get(superclass_binding)?.clone()
                 {
-                    Some(Box::new(superclass))
+                    Some(superclass)
                 } else {
                     return Err(SuperClassMustBeClass(superclass_binding.span));
                 }
@@ -255,11 +257,15 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 method.map_or_else(
                     || {
                         Err(UndefinedClassProperty {
-                            class: superclass,
+                            class: (*superclass).clone(),
                             target: target.clone(),
                         })
                     },
-                    |method| Ok(Value::Function(method.bind(instance))),
+                    |method| {
+                        Ok(Value::Function(Rc::new(
+                            method.bind(Rc::clone(&instance)),
+                        )))
+                    },
                 )
             }
         }
@@ -361,9 +367,9 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
         trace!("Call");
         let callee = self.visit(&call.callee)?;
 
-        let function_value = match callee {
+        let function_value = match &callee {
             Value::Function(func) => func,
-            Value::Class(class) => class.constructor(),
+            Value::Class(class) => &class.constructor(),
             _ => {
                 return Err(NonFunctionCalled { span });
             }
@@ -380,11 +386,11 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
 
     fn call_function(
         &mut self,
-        function_value: FunctionValue<'a>,
+        function_value: &FunctionValue<'a>,
         arguments: Vec<Value<'a>>,
         span: Span,
     ) -> Result<Value<'a>, Error<'a>> {
-        let func = function_value.function;
+        let func = &function_value.function;
         let closure = function_value.closure.clone();
 
         if arguments.len() != func.params.len() {
@@ -395,18 +401,18 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
             });
         }
 
-        match func.body {
+        match &func.body {
             FunctionKind::Rust(function) => Ok(function(arguments)),
             FunctionKind::Constructor(class) => {
-                let instance = Rc::new(RefCell::new(Instance::new(class)));
-                let Some(Value::Function(init)) =
-                    instance.borrow_mut().get("init")
+                let instance =
+                    Rc::new(RefCell::new(Instance::new(class.clone())));
+                let Some(Value::Function(init)) = instance.borrow().get("init")
                 else {
                     return Ok(Value::Instance(instance));
                 };
 
                 self.call_function(
-                    init.bind(Rc::clone(&instance)),
+                    &init.bind(Rc::clone(&instance)),
                     arguments,
                     span,
                 )?;
@@ -423,7 +429,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 for (name, value) in func.params.iter().zip(arguments) {
                     self.env.insert(name, Some(value));
                 }
-                let result = self.eval(&statement);
+                let result = self.eval(statement);
 
                 self.env.pop_x(closure_size + 1);
 
@@ -443,16 +449,16 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 for (name, value) in func.params.iter().zip(arguments) {
                     self.env.insert(name, Some(value));
                 }
-                let eval_result = self.eval(&statement);
+                let eval_result = self.eval(statement);
 
                 self.env.pop();
                 let instance = self.env.get_local("this");
                 self.env.pop_x(closure_size);
 
                 match eval_result {
-                    Ok(_) | Err(Return { .. }) => {
-                        Ok(instance.expect("Constructor guarantees instance"))
-                    }
+                    Ok(_) | Err(Return { .. }) => Ok(instance
+                        .expect("Constructor guarantees instance")
+                        .clone()),
                     Err(e) => Err(e),
                 }
             }
@@ -480,10 +486,13 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
 
         match attribute {
             Some(Value::Function(method)) => {
-                Ok(Value::Function(method.bind(instance)))
+                Ok(Value::Function(Rc::new(method.bind(instance))))
             }
             Some(val) => Ok(val.clone()),
-            None => Err(UndefinedInstanceProperty { instance, target }),
+            None => Err(UndefinedInstanceProperty {
+                instance: Box::new(instance.borrow().clone()),
+                target,
+            }),
         }
     }
 

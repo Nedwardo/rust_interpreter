@@ -1,19 +1,19 @@
 use crate::expressions::{FunctionDeclaration, FunctionKind};
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use crate::evaluator::environment::{Stack, VariableBinding};
 use crate::token_type::KeywordToken as KT;
 use crate::token_type::LiteralToken as LT;
 use crate::token_type::TokenType as TT;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::{Display, Formatter};
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub enum Value<'a> {
-    Function(FunctionValue<'a>),
-    Class(Class<'a>),
+    Function(Rc<FunctionValue<'a>>),
+    Class(Rc<Class<'a>>),
     Instance(Rc<RefCell<Instance<'a>>>),
     String(String),
     Number(f64),
@@ -60,20 +60,20 @@ impl fmt::Debug for FunctionValue<'_> {
 #[derive(Clone, Debug)]
 pub struct Class<'a> {
     pub binding: VariableBinding<'a>,
-    pub superclass: Option<Box<Self>>,
-    methods: HashMap<&'a str, FunctionValue<'a>>,
+    pub superclass: Option<Rc<Self>>,
+    methods: HashMap<&'a str, Rc<FunctionValue<'a>>>,
 }
 
 impl<'a> Class<'a> {
     #[must_use]
     pub fn new(
         binding: VariableBinding<'a>,
-        superclass: Option<Box<Self>>,
+        superclass: Option<Rc<Self>>,
         methods: &[FunctionDeclaration<'a>],
     ) -> Self {
         let closure = Stack::new();
         if let Some(superclass) = &superclass {
-            closure.insert("super", Some(Value::Class(*superclass.clone())));
+            closure.insert("super", Some(Value::Class(Rc::clone(superclass))));
         }
 
         let methods = methods
@@ -81,10 +81,10 @@ impl<'a> Class<'a> {
             .map(|function| {
                 (
                     function.binding.name,
-                    FunctionValue {
+                    Rc::new(FunctionValue {
                         function: function.clone(),
                         closure: closure.clone(),
-                    },
+                    }),
                 )
             })
             .collect::<HashMap<_, _>>();
@@ -109,7 +109,7 @@ impl<'a> Class<'a> {
     }
 
     #[must_use]
-    pub fn find_method(&self, name: &'a str) -> Option<FunctionValue<'a>> {
+    pub fn find_method(&self, name: &'a str) -> Option<Rc<FunctionValue<'a>>> {
         self.methods.get(name).cloned().or_else(|| {
             self.superclass
                 .as_ref()
@@ -133,6 +133,7 @@ impl<'a> Instance<'a> {
         }
     }
 
+    #[must_use]
     pub fn get(&self, target: &'a str) -> Option<Value<'a>> {
         if let Some(value) = self.fields.get(target) {
             return Some(value.clone());
@@ -154,12 +155,11 @@ impl Display for Value<'_> {
             Self::Number(value) => write!(f, "{value}"),
             Self::Boolean(value) => write!(f, "{value}"),
             Self::Nil => write!(f, "nil"),
-            Self::Function(FunctionValue {
-                function: FunctionDeclaration { binding, .. },
-                ..
-            }) => write!(f, "Function<{}>", binding.name),
-            Self::Class(Class { binding, .. }) => {
-                write!(f, "Class<{}>", binding.name)
+            Self::Function(func) => {
+                write!(f, "Function<{}>", func.function.binding.name)
+            }
+            Self::Class(class) => {
+                write!(f, "Class<{}>", class.binding.name)
             }
             Self::Instance(instance) => {
                 write!(
@@ -205,7 +205,7 @@ impl Value<'_> {
             Self::Boolean(value) => format!("{value}"),
             Self::Nil => "nil".to_owned(),
             Self::Function(..) => "Function".to_owned(),
-            Self::Class(Class { binding, .. }) => binding.name.to_owned(),
+            Self::Class(class) => class.binding.name.to_owned(),
             Self::Instance(instance) => {
                 format!("{} instance", instance.borrow().class.binding.name)
             }

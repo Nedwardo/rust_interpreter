@@ -1,6 +1,3 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use crate::error_utils::StageError;
 use crate::evaluator::environment::VariableBinding;
 use crate::expressions::{BinaryOperator, UnaryOperator};
@@ -39,7 +36,7 @@ pub enum EvaluationError<'a> {
         attribute: Span,
     },
     UndefinedInstanceProperty {
-        instance: Rc<RefCell<Instance<'a>>>,
+        instance: Box<Instance<'a>>,
         target: VariableBinding<'a>,
     },
     UndefinedClassProperty {
@@ -117,8 +114,7 @@ impl EvaluationError<'_> {
             Self::UndefinedInstanceProperty { instance, target } => {
                 format!(
                     "{} object has no attribute {}",
-                    instance.borrow().class.binding.name,
-                    target.name
+                    instance.class.binding.name, target.name
                 )
             }
             Self::UndefinedClassProperty { class, target } => {

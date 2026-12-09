@@ -1,2 +1,2 @@
 python: 8.23s user 0.00s system 99% cpu 8.251 total
-rlox: 1765.32s user 1.06s system 99% cpu 29:32.92 total
+rlox: 113.13s user 0.02s system 99% cpu 1:53.47 total

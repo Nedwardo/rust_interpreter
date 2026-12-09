@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::evaluator::environment::VariableBinding;
 use crate::operator_subset;
 use crate::token::Span;
@@ -139,6 +141,20 @@ pub struct FunctionDeclaration<'a> {
     pub params: Vec<VariableBinding<'a>>,
 }
 
+impl<'a> FunctionDeclaration<'a> {
+    pub const fn new(
+        binding: VariableBinding<'a>,
+        body: FunctionKind<'a>,
+        params: Vec<VariableBinding<'a>>,
+    ) -> Self {
+        Self {
+            binding,
+            body,
+            params,
+        }
+    }
+}
+
 // impl<'a> FunctionType<'a> {
 //     pub fn bound(
 //         &self,
@@ -156,10 +172,20 @@ pub struct FunctionDeclaration<'a> {
 
 #[derive(Clone, Debug)]
 pub enum FunctionKind<'a> {
-    Lox(Box<Statement<'a>>),
+    Lox(Rc<Statement<'a>>),
     Rust(fn(Vec<Value<'a>>) -> Value<'a>),
     Constructor(Class<'a>),
-    CustomConstructor(Box<Statement<'a>>),
+    CustomConstructor(Rc<Statement<'a>>),
+}
+
+impl<'a> FunctionKind<'a> {
+    pub fn lox(function: Statement<'a>) -> Self {
+        Self::Lox(Rc::new(function))
+    }
+
+    pub fn custom_constructor(constructor: Statement<'a>) -> Self {
+        Self::CustomConstructor(Rc::new(constructor))
+    }
 }
 
 #[derive(Clone, Debug)]

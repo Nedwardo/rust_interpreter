@@ -311,11 +311,11 @@ impl<'a> Parser<'a> {
 
         self.tokens.consume_if(KT::RightParen)?;
         self.tokens.consume_if(KT::LeftBrace)?;
-        let body = Box::new(self.block()?);
+        let body = self.block()?;
         let kind = if class_function && binding.name == "init" {
-            FunctionKind::CustomConstructor
+            FunctionKind::custom_constructor
         } else {
-            FunctionKind::Lox
+            FunctionKind::lox
         };
         Ok(FunctionDeclaration {
             binding,

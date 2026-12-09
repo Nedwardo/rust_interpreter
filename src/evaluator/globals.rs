@@ -1,5 +1,6 @@
 use crate::evaluator::environment::VariableBinding;
 use crate::types::{FunctionValue, Value};
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::evaluator::environment::Environment;
@@ -8,14 +9,14 @@ use crate::expressions::{FunctionDeclaration, FunctionKind};
 pub fn define_globals(environment: &Environment<'_>) {
     environment.add_global(
         "clock",
-        Value::Function(FunctionValue::new(FunctionDeclaration {
+        Value::Function(Rc::new(FunctionValue::new(FunctionDeclaration {
             body: FunctionKind::Rust(clock),
             params: Vec::new(),
             binding: VariableBinding {
                 name: "clock",
                 span: (0, 0),
             },
-        })),
+        }))),
     );
 }
 
