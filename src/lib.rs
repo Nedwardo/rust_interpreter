@@ -56,6 +56,6 @@ pub fn run<'a, W: fmt::Write + Debug>(
         .map_err(|err| HydratedStageError::hydrate_error(&err, script))?;
     trace!("Locals: {locals:#?}");
     Ok(evaluate(&statements, locals, writer).map_err(|err| {
-        Box::new(HydratedStageError::hydrate_errors(err, script))
+        Box::new(HydratedStageError::hydrate_error(&err, script))
     })?)
 }

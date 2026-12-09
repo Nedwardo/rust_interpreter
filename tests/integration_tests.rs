@@ -267,6 +267,61 @@ mod integration_tests {
     }
 
     #[test]
+    fn init_with_arguments() {
+        let lox_script = "class Point { \
+            init(x, y) { \
+                this.x = x; \
+                this.y = y; \
+            } \
+        } \
+        \
+        var p = Point(1, 2); \
+        print p.x; \
+        print p.y;";
+
+        let mut output = String::new();
+        let result = run(lox_script, &mut output);
+
+        assert!(result.unwrap().is_none());
+        assert_eq!(output, "1\n2\n");
+    }
+
+    #[test]
+    fn inherited_init_with_arguments() {
+        let lox_script = "class A { \
+            init(x) { \
+                this.x = x; \
+            } \
+        } \
+        \
+        class B < A {} \
+        \
+        print B(5).x;";
+
+        let mut output = String::new();
+        let result = run(lox_script, &mut output);
+
+        assert!(result.unwrap().is_none());
+        assert_eq!(output, "5\n");
+    }
+
+    #[test]
+    fn init_wrong_argument_count_errors() {
+        let lox_script = "class A { \
+            init(x) { \
+                this.x = x; \
+            } \
+        } \
+        \
+        A();";
+
+        let mut output = String::new();
+        let result = run(lox_script, &mut output);
+
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn test_closures_work_with_multiple_levels() {
         let lox_script = "fun outer() { \
         var a = \"outer\"; \

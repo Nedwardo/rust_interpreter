@@ -7,6 +7,7 @@ mod globals;
 use std::fmt::Write;
 use std::rc::Rc;
 
+use crate::error_utils::StageError;
 use crate::evaluator::environment::{Environment, VariableBinding};
 use crate::evaluator::evaluation_error::EvaluationError as Error;
 use crate::evaluator::evaluation_error::EvaluationError::{
@@ -29,10 +30,10 @@ pub fn evaluate<'a, W: Write + Debug>(
     statements: &Vec<Statement<'a>>,
     locals: LookupMap<'a>,
     writer: &mut W,
-) -> Result<Option<Value<'a>>, Vec<Error<'a>>> {
+) -> Result<Option<Value<'a>>, StageError> {
     trace!("Begining eval: {statements:?}\nlocals: {locals:?}");
     let mut eval = Evaluator::new(locals, writer);
-    eval.evaluate_statements(statements)
+    eval.evaluate_statements(statements).map_err(Into::into)
 }
 
 struct Evaluator<'a, 'b, W: Write + Debug> {
@@ -50,7 +51,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
     fn evaluate_statements(
         &mut self,
         statements: &Vec<Statement<'a>>,
-    ) -> Result<Option<Value<'a>>, Vec<Error<'a>>> {
+    ) -> Result<Option<Value<'a>>, Error<'a>> {
         let mut errors = Vec::new();
         let mut result: Option<Value<'a>> = None;
         for statement in statements {
@@ -60,13 +61,13 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                     if errors.is_empty()
                         && matches!(e, Break | Return { .. }) =>
                 {
-                    return Err(vec![e]);
+                    return Err(e);
                 }
                 Err(e) => errors.push(e),
             }
         }
         if !errors.is_empty() {
-            return Err(errors);
+            return Err(Error::GroupErrors(errors));
         }
         Ok(result)
     }
