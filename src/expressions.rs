@@ -30,7 +30,7 @@ pub enum Statement<'a> {
         value: Option<Expr<'a>>,
     },
     Class(ClassDeclaration<'a>),
-    Break,
+    Break(Span),
 }
 
 impl<'a> Statement<'a> {

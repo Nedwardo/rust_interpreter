@@ -230,7 +230,7 @@ impl<'a> Parser<'a> {
                     return Err(self.tokens.unexpected(&token));
                 }
                 self.tokens.consume_semicolon_or_eof()?;
-                Statement::Break
+                Statement::Break(span)
             }
             Keyword::Return => self.return_statement(span)?,
         };

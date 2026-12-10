@@ -151,7 +151,7 @@ impl<'a> Resolver<'a> {
         statement: &Statement<'a>,
     ) -> Result<LookupMap<'a>, Error<'a>> {
         match statement {
-            Break => Ok(HashMap::new()),
+            Break(_) => Ok(HashMap::new()),
             Declaration {
                 binding,
                 expression,

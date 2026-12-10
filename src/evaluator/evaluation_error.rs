@@ -2,9 +2,21 @@ use crate::error_utils::StageError;
 use crate::evaluator::environment::VariableBinding;
 use crate::expressions::{BinaryOperator, UnaryOperator};
 use crate::token::Span;
-use crate::types::{Class, Instance, Value};
+use crate::types::Value;
 
 const STAGE: &str = "Evaluation";
+
+pub enum Interrupt<'a> {
+    Error(EvaluationError<'a>),
+    Return { span: Span, value: Value<'a> },
+    Break(Span),
+}
+
+impl<'a> From<EvaluationError<'a>> for Interrupt<'a> {
+    fn from(value: EvaluationError<'a>) -> Self {
+        Self::Error(value)
+    }
+}
 
 #[must_use]
 #[derive(Debug, Clone)]
@@ -22,7 +34,6 @@ pub enum EvaluationError<'a> {
     },
     UndefinedVariable(VariableBinding<'a>),
     UninitialisedVariable(VariableBinding<'a>),
-    GroupErrors(Vec<Self>),
     NonFunctionCalled {
         span: Span,
     },
@@ -36,19 +47,17 @@ pub enum EvaluationError<'a> {
         attribute: Span,
     },
     UndefinedInstanceProperty {
-        instance: Box<Instance<'a>>,
+        instance_class_name: &'a str,
         target: VariableBinding<'a>,
     },
     UndefinedClassProperty {
-        class: Class<'a>,
+        class_name: &'a str,
         target: VariableBinding<'a>,
     },
     SuperClassMustBeClass(Span),
-    Return {
-        span: Span,
-        value: Value<'a>,
-    },
-    Break,
+    ReturnUsedOutsideOfFunction(Span),
+    BreakUsedOutsideOfLoop(Span),
+    GroupErrors(Vec<Self>),
 }
 
 impl EvaluationError<'_> {
@@ -58,10 +67,11 @@ impl EvaluationError<'_> {
             | Self::UnsupportedUnaryOperand { span, .. }
             | Self::UndefinedVariable(VariableBinding { span, .. })
             | Self::UninitialisedVariable(VariableBinding { span, .. })
-            | Self::Return { span, .. }
             | Self::NonFunctionCalled { span }
             | Self::IncorrectArgumentCount { span, .. }
-            | Self::SuperClassMustBeClass(span) => Some(*span),
+            | Self::SuperClassMustBeClass(span)
+            | Self::ReturnUsedOutsideOfFunction(span)
+            | Self::BreakUsedOutsideOfLoop(span) => Some(*span),
             Self::NoninstancePropertyAccess { object, attribute } => {
                 Some((object.0, attribute.1))
             }
@@ -70,7 +80,7 @@ impl EvaluationError<'_> {
                 // Include the '.'
                 Some((target.span.0 - 1, target.span.1))
             }
-            Self::Break | Self::GroupErrors(..) => None,
+            Self::GroupErrors(..) => None,
         }
     }
 
@@ -97,7 +107,6 @@ impl EvaluationError<'_> {
             Self::UninitialisedVariable(VariableBinding { name, .. }) => {
                 format!("Variable '{name}' is not initialised")
             }
-            Self::Return { .. } => "Return used outside of function".to_owned(),
             Self::NonFunctionCalled { .. } => {
                 "Can only call functions and classes".to_owned()
             }
@@ -111,22 +120,28 @@ impl EvaluationError<'_> {
             Self::NoninstancePropertyAccess { .. } => {
                 "Only instances have properties".to_owned()
             }
-            Self::UndefinedInstanceProperty { instance, target } => {
+            Self::UndefinedInstanceProperty {
+                instance_class_name,
+                target,
+            } => {
                 format!(
-                    "{} object has no attribute {}",
-                    instance.class.binding.name, target.name
+                    "{instance_class_name} object has no attribute {}",
+                    target.name
                 )
             }
-            Self::UndefinedClassProperty { class, target } => {
-                format!(
-                    "{} class has no attribute {}",
-                    class.binding.name, target.name
-                )
+            Self::UndefinedClassProperty { class_name, target } => {
+                format!("{class_name} class has no attribute {}", target.name)
             }
             Self::SuperClassMustBeClass(..) => {
                 "Superclass must be a class".to_owned()
             }
-            Self::Break | Self::GroupErrors(..) => String::new(),
+            Self::ReturnUsedOutsideOfFunction(..) => {
+                "Return must be used inside of function".to_owned()
+            }
+            Self::BreakUsedOutsideOfLoop(..) => {
+                "Break must be used inside a loop".to_owned()
+            }
+            Self::GroupErrors(..) => String::new(),
         }
     }
 
@@ -139,28 +154,8 @@ impl EvaluationError<'_> {
     }
 }
 
-impl From<Vec<Self>> for EvaluationError<'_> {
-    fn from(value: Vec<Self>) -> Self {
-        if value.len() == 1
-            && matches!(
-                value[0],
-                EvaluationError::Break | EvaluationError::Return { .. }
-            )
-        {
-            value[0].clone()
-        } else {
-            EvaluationError::GroupErrors(value)
-        }
-    }
-}
-
 impl<'a> From<EvaluationError<'a>> for StageError {
     fn from(val: EvaluationError<'a>) -> Self {
-        if matches!(val, EvaluationError::Break) {
-            unreachable!(
-                "Parser should prevent break from being returned as an error"
-            );
-        }
         Self {
             span: val.span(),
             message: val.message(),

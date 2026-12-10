@@ -318,7 +318,7 @@ mod integration_tests {
         let mut output = String::new();
         let result = run(lox_script, &mut output);
 
-        assert!(result.is_err());
+        result.unwrap_err();
     }
 
     #[test]

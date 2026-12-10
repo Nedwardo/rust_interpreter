@@ -11,11 +11,11 @@ use crate::error_utils::StageError;
 use crate::evaluator::environment::{Environment, VariableBinding};
 use crate::evaluator::evaluation_error::EvaluationError as Error;
 use crate::evaluator::evaluation_error::EvaluationError::{
-    Break, IncorrectArgumentCount, NonFunctionCalled,
-    NoninstancePropertyAccess, Return, SuperClassMustBeClass,
-    UndefinedClassProperty, UndefinedInstanceProperty, UndefinedVariable,
-    UnsupportedBinaryOperand, UnsupportedUnaryOperand,
+    IncorrectArgumentCount, NonFunctionCalled, NoninstancePropertyAccess,
+    SuperClassMustBeClass, UndefinedClassProperty, UndefinedInstanceProperty,
+    UndefinedVariable, UnsupportedBinaryOperand, UnsupportedUnaryOperand,
 };
+use crate::evaluator::evaluation_error::Interrupt;
 
 use crate::evaluator::environment::LookupMap;
 use crate::expressions::{
@@ -33,7 +33,16 @@ pub fn evaluate<'a, W: Write + Debug>(
 ) -> Result<Option<Value<'a>>, StageError> {
     trace!("Begining eval: {statements:?}\nlocals: {locals:?}");
     let mut eval = Evaluator::new(locals, writer);
-    eval.evaluate_statements(statements).map_err(Into::into)
+    let result =
+        eval.evaluate_statements(statements)
+            .map_err(|err| match err {
+                Interrupt::Error(e) => e,
+                Interrupt::Break(span) => Error::BreakUsedOutsideOfLoop(span),
+                Interrupt::Return { span, .. } => {
+                    Error::ReturnUsedOutsideOfFunction(span)
+                }
+            });
+    result.map_err(Into::into)
 }
 
 struct Evaluator<'a, 'b, W: Write + Debug> {
@@ -51,23 +60,24 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
     fn evaluate_statements(
         &mut self,
         statements: &Vec<Statement<'a>>,
-    ) -> Result<Option<Value<'a>>, Error<'a>> {
+    ) -> Result<Option<Value<'a>>, Interrupt<'a>> {
         let mut errors = Vec::new();
         let mut result: Option<Value<'a>> = None;
         for statement in statements {
-            match self.eval(statement) {
+            let eval_result = self.eval(statement);
+
+            match eval_result {
                 Ok(value) => result = value,
-                Err(e)
-                    if errors.is_empty()
-                        && matches!(e, Break | Return { .. }) =>
-                {
-                    return Err(e);
+                Err(Interrupt::Error(e)) => errors.push(e),
+                _ => {
+                    if errors.is_empty() {
+                        return eval_result;
+                    }
                 }
-                Err(e) => errors.push(e),
             }
         }
         if !errors.is_empty() {
-            return Err(Error::GroupErrors(errors));
+            return Err(Interrupt::Error(Error::GroupErrors(errors)));
         }
         Ok(result)
     }
@@ -75,12 +85,12 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
     fn eval(
         &mut self,
         statement: &Statement<'a>,
-    ) -> Result<Option<Value<'a>>, Error<'a>> {
+    ) -> Result<Option<Value<'a>>, Interrupt<'a>> {
         trace!("Eval");
         match statement {
             Statement::Expression(expr) => {
                 trace!("Expression");
-                return self.visit(expr).map(Some);
+                return self.visit(expr).map(Some).map_err(Interrupt::Error);
             }
             Statement::Print(expr) => {
                 trace!("Print");
@@ -133,15 +143,15 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                     trace!("Looping!");
                     let result = self.eval(body);
                     match result {
-                        Err(Break) => return Ok(None),
+                        Err(Interrupt::Break(_)) => return Ok(None),
                         Err(e) => return Err(e),
                         _ => {}
                     }
                 }
             }
-            Statement::Break => {
+            Statement::Break(span) => {
                 trace!("Break");
-                return Err(Break);
+                return Err(Interrupt::Break(*span));
             }
             Statement::Return {
                 span,
@@ -153,7 +163,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                     None => Value::Nil,
                 };
 
-                return Err(Return {
+                return Err(Interrupt::Return {
                     span: *span,
                     value: return_value,
                 });
@@ -258,7 +268,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 method.map_or_else(
                     || {
                         Err(UndefinedClassProperty {
-                            class: (*superclass).clone(),
+                            class_name: superclass.binding.name,
                             target: target.clone(),
                         })
                     },
@@ -438,8 +448,11 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
 
                 match result {
                     Ok(_) => Ok(Value::Nil),
-                    Err(Return { value, .. }) => Ok(value),
-                    Err(e) => Err(e),
+                    Err(Interrupt::Return { value, .. }) => Ok(value),
+                    Err(Interrupt::Break(span)) => {
+                        Err(Error::BreakUsedOutsideOfLoop(span))
+                    }
+                    Err(Interrupt::Error(e)) => Err(e),
                 }
             }
             FunctionKind::CustomConstructor(statement) => {
@@ -457,10 +470,14 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 self.env.pop_x(closure_size);
 
                 match eval_result {
-                    Ok(_) | Err(Return { .. }) => Ok(instance
+                    Ok(_) | Err(Interrupt::Return { .. }) => Ok(instance
                         .expect("Constructor guarantees instance")
                         .clone()),
-                    Err(e) => Err(e),
+
+                    Err(Interrupt::Break(span)) => {
+                        Err(Error::BreakUsedOutsideOfLoop(span))
+                    }
+                    Err(Interrupt::Error(e)) => Err(e),
                 }
             }
         }
@@ -491,7 +508,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
             }
             Some(val) => Ok(val.clone()),
             None => Err(UndefinedInstanceProperty {
-                instance: Box::new(instance.borrow().clone()),
+                instance_class_name: instance.borrow().class.binding.name,
                 target,
             }),
         }
