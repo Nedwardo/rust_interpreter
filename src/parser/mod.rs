@@ -306,11 +306,11 @@ impl<'a> Parser<'a> {
 
         let mut params = Vec::new();
         while let Ok(param) = self.tokens.consume_identifier_span() {
+            if params.len() == 255 {
+                self.errors.push(Error::TooManyArguments(binding.span));
+            }
             if params.len() < 255 {
                 params.push(VariableBinding::from_span(param, self.source));
-            }
-            if params.len() == 254 {
-                self.errors.push(Error::TooManyArguments(binding.span));
             }
             if self.tokens.consume_if(KT::Comma).is_err() {
                 break;
@@ -661,20 +661,20 @@ impl<'a> Parser<'a> {
 
     fn build_call(&mut self, callee: Expr<'a>) -> Result<Expr<'a>, Error> {
         debug!("Call");
-        let mut arguments = Vec::new();
+        let mut arguments: Vec<Expr<'a>> = Vec::new();
 
         while let Some(next) = self.tokens.peek()
             && next.token_kind != KT::RightParen
         {
             let arg = self.expression(5)?;
 
-            if arguments.len() < 255 {
-                arguments.push(arg);
-            }
             if arguments.len() == 254 {
                 self.errors.push(Error::TooManyArguments(
                     arguments[arguments.len() - 1].span,
                 ));
+            }
+            if arguments.len() < 255 {
+                arguments.push(arg);
             }
             if self.tokens.consume_if(KT::Comma).is_err() {
                 break;
