@@ -12,7 +12,7 @@ impl From<ScannerError> for StageError {
         Self {
             span: Some(val.error_location),
             message: val.message.to_owned(),
-            stage: "scanning",
+            stage: "Scanning",
             children: Vec::new(),
         }
     }

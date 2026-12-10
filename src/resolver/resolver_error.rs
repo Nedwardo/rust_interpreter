@@ -52,7 +52,7 @@ impl<'a> ResolverError<'a> {
                 format!("Variable {name} referenced during initalisation")
             }
             Self::ReturnFromInit(..) => {
-                "Can't value from initaliser".to_owned()
+                "Can't return a value from an initaliser".to_owned()
             }
             Self::ReturnFromTopLevel(..) => {
                 "Can't return from top-level code".to_owned()

@@ -332,7 +332,7 @@ mod tokenizer_tests {
         let program = "\"no end";
         let error = Scanner::new(program).scan_tokens().unwrap_err();
         let expected_error_message = concat!(
-            "Error during scanning: Unterminated string\n",
+            "Error during Scanning: Unterminated string\n",
             r#"   1 | "no end"#,
             "\n",
             r#"     | ^^^^^^^"#,
@@ -350,7 +350,7 @@ mod tokenizer_tests {
         let program = "\"";
         let error = Scanner::new(program).scan_tokens().unwrap_err();
         let expected_error_message = concat!(
-            "Error during scanning: Unterminated string\n",
+            "Error during Scanning: Unterminated string\n",
             r#"   1 | ""#,
             "\n",
             r#"     | ^"#,
@@ -461,11 +461,11 @@ mod tokenizer_tests {
         let error = Scanner::new(program).scan_tokens().unwrap_err();
 
         let expected_error_message = concat!(
-            "Error during scanning: Unexpected character\n",
+            "Error during Scanning: Unexpected character\n",
             "   1 | @+`\n",
             "     | ^\n",
             "\n",
-            "Error during scanning: Unexpected character\n",
+            "Error during Scanning: Unexpected character\n",
             "   1 | @+`\n",
             "     |   ^\n",
         );
