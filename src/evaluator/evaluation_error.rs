@@ -57,11 +57,10 @@ pub enum EvaluationError<'a> {
     SuperClassMustBeClass(Span),
     ReturnUsedOutsideOfFunction(Span),
     BreakUsedOutsideOfLoop(Span),
-    GroupErrors(Vec<Self>),
 }
 
 impl EvaluationError<'_> {
-    const fn span(&self) -> Option<Span> {
+    const fn span(&self) -> Span {
         match self {
             Self::UnsupportedBinaryOperand { span, .. }
             | Self::UnsupportedUnaryOperand { span, .. }
@@ -71,16 +70,15 @@ impl EvaluationError<'_> {
             | Self::IncorrectArgumentCount { span, .. }
             | Self::SuperClassMustBeClass(span)
             | Self::ReturnUsedOutsideOfFunction(span)
-            | Self::BreakUsedOutsideOfLoop(span) => Some(*span),
+            | Self::BreakUsedOutsideOfLoop(span) => *span,
             Self::NoninstancePropertyAccess { object, attribute } => {
-                Some((object.0, attribute.1))
+                (object.0, attribute.1)
             }
             Self::UndefinedInstanceProperty { target, .. }
             | Self::UndefinedClassProperty { target, .. } => {
                 // Include the '.'
-                Some((target.span.0 - 1, target.span.1))
+                (target.span.0 - 1, target.span.1)
             }
-            Self::GroupErrors(..) => None,
         }
     }
 
@@ -141,15 +139,6 @@ impl EvaluationError<'_> {
             Self::BreakUsedOutsideOfLoop(..) => {
                 "Break must be used inside a loop".to_owned()
             }
-            Self::GroupErrors(..) => String::new(),
-        }
-    }
-
-    fn children(&self) -> Vec<Self> {
-        if let Self::GroupErrors(errors) = self {
-            errors.clone()
-        } else {
-            Vec::new()
         }
     }
 }
@@ -157,10 +146,10 @@ impl EvaluationError<'_> {
 impl<'a> From<EvaluationError<'a>> for StageError {
     fn from(val: EvaluationError<'a>) -> Self {
         Self {
-            span: val.span(),
+            span: Some(val.span()),
             message: val.message(),
             stage: STAGE,
-            children: val.children().into_iter().map(Into::into).collect(),
+            children: Vec::new(),
         }
     }
 }

@@ -74,8 +74,8 @@ pub enum ExprKind<'a> {
     Literal(Value<'a>),
     Identifier(&'a str),
     Unary(Unary<'a>),
-    Grouping(Box<Expr<'a>>),
     Binary(Binary<'a>),
+    Tenary(Tenary<'a>),
     Assignment(Assignment<'a>),
     Logical(Logical<'a>),
     Call(Call<'a>),
@@ -87,6 +87,7 @@ pub enum ExprKind<'a> {
         binding: VariableBinding<'a>,
         target: VariableBinding<'a>,
     },
+    Grouping(Box<Expr<'a>>),
 }
 
 #[derive(Clone, Debug)]
@@ -106,6 +107,13 @@ pub struct Binary<'a> {
     pub left: Box<Expr<'a>>,
     pub operator: BinaryOperator,
     pub right: Box<Expr<'a>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Tenary<'a> {
+    pub condition: Box<Expr<'a>>,
+    pub truthy_branch: Box<Expr<'a>>,
+    pub falsy_branch: Box<Expr<'a>>,
 }
 
 #[derive(Clone, Debug)]
@@ -216,8 +224,6 @@ operator_subset!(BinaryOperator, {
     Slash,
     Star,
     Comma,
-    QuestionMark,
-    Colon,
     Less,
     LessEqual,
 });
@@ -242,6 +248,18 @@ impl<'a> Expr<'a> {
     }
 
     #[must_use]
+    pub const fn unary(
+        operator: UnaryOperator,
+        expr: Box<Self>,
+        span: Span,
+    ) -> Self {
+        Expr {
+            span,
+            kind: ExprKind::Unary(Unary { operator, expr }),
+        }
+    }
+
+    #[must_use]
     pub const fn binary(
         left: Box<Self>,
         operator: BinaryOperator,
@@ -259,14 +277,18 @@ impl<'a> Expr<'a> {
     }
 
     #[must_use]
-    pub const fn unary(
-        operator: UnaryOperator,
-        expr: Box<Self>,
-        span: Span,
+    pub const fn tenary(
+        condition: Box<Self>,
+        truthy_branch: Box<Self>,
+        falsy_branch: Box<Self>,
     ) -> Self {
         Expr {
-            span,
-            kind: ExprKind::Unary(Unary { operator, expr }),
+            span: (condition.span.0, falsy_branch.span.1),
+            kind: ExprKind::Tenary(Tenary {
+                condition,
+                truthy_branch,
+                falsy_branch,
+            }),
         }
     }
 

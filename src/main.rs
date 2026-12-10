@@ -46,10 +46,13 @@ fn run_prompt() -> Result<(), Box<dyn Error>> {
         line = String::new();
         print!("> ");
         buffer.0.flush()?;
-        let _ = stdin().read_line(&mut line)?;
+        let bytes = stdin().read_line(&mut line)?;
 
-        line.truncate(line.len() - 1);
-        match run(&line, &mut buffer) {
+        if bytes == 0 {
+            return Ok(());
+        }
+
+        match run(line.trim_end(), &mut buffer) {
             Ok(Some(result)) => println!("{result}\n"),
             Err(e) => eprintln!("{e}"),
             Ok(_) => {}

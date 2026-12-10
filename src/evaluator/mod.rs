@@ -18,6 +18,7 @@ use crate::evaluator::evaluation_error::EvaluationError::{
 use crate::evaluator::evaluation_error::Interrupt;
 
 use crate::evaluator::environment::LookupMap;
+use crate::expressions::Tenary;
 use crate::expressions::{
     Binary, BinaryOperator, Call, ClassDeclaration, Expr, ExprKind,
     FunctionDeclaration, FunctionKind, Get, Logical, LogicalOperator, Set,
@@ -61,23 +62,9 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
         &mut self,
         statements: &Vec<Statement<'a>>,
     ) -> Result<Option<Value<'a>>, Interrupt<'a>> {
-        let mut errors = Vec::new();
         let mut result: Option<Value<'a>> = None;
         for statement in statements {
-            let eval_result = self.eval(statement);
-
-            match eval_result {
-                Ok(value) => result = value,
-                Err(Interrupt::Error(e)) => errors.push(e),
-                _ => {
-                    if errors.is_empty() {
-                        return eval_result;
-                    }
-                }
-            }
-        }
-        if !errors.is_empty() {
-            return Err(Interrupt::Error(Error::GroupErrors(errors)));
+            result = self.eval(statement)?;
         }
         Ok(result)
     }
@@ -217,6 +204,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
             ExprKind::Literal(value) => Ok(value.clone()),
             ExprKind::Unary(unary) => self.visit_unary(unary, expr.span),
             ExprKind::Binary(binary) => self.visit_binary(binary, expr.span),
+            ExprKind::Tenary(tenary) => self.visit_tenary(tenary),
             ExprKind::Grouping(expr) => self.visit(expr),
             ExprKind::Identifier(name) => {
                 let binding = VariableBinding {
@@ -328,11 +316,11 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
             BinaryOperator::Plus => {
                 if let Value::String(lhs_string) = left_value {
                     return Ok(Value::String(
-                        lhs_string + &right_value.cast_to_string(),
+                        lhs_string + &right_value.to_string(),
                     ));
                 } else if let Value::String(rhs_string) = right_value {
                     return Ok(Value::String(
-                        left_value.cast_to_string() + &rhs_string,
+                        left_value.to_string() + &rhs_string,
                     ));
                 }
             }
@@ -354,6 +342,19 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
             rhs_type: right_value.type_name(),
             span,
         })
+    }
+
+    pub fn visit_tenary(
+        &mut self,
+        tenary: &Tenary<'a>,
+    ) -> Result<Value<'a>, Error<'a>> {
+        let truthy = as_bool(&self.visit(&tenary.condition)?);
+
+        if truthy {
+            self.visit(&tenary.truthy_branch)
+        } else {
+            self.visit(&tenary.falsy_branch)
+        }
     }
 
     fn visit_logical(
@@ -567,7 +568,7 @@ pub const fn as_bool(value: &Value) -> bool {
 }
 
 #[allow(clippy::float_cmp, reason = "User is trying to float cmp")]
-fn is_equal(left_value: &Value, right_value: &Value) -> bool {
+fn is_equal<'a>(left_value: &Value<'a>, right_value: &Value<'a>) -> bool {
     match left_value {
         Value::String(lhs) => {
             if let Value::String(rhs) = right_value {
@@ -587,8 +588,20 @@ fn is_equal(left_value: &Value, right_value: &Value) -> bool {
         Value::Nil => {
             return matches!(*right_value, Value::Nil);
         }
-        Value::Function { .. } | Value::Class(..) | Value::Instance(..) => {
-            return false;
+        Value::Function(lhs) => {
+            if let Value::Function(rhs) = right_value {
+                return Rc::ptr_eq(lhs, rhs);
+            }
+        }
+        Value::Class(lhs) => {
+            if let Value::Class(rhs) = right_value {
+                return Rc::ptr_eq(lhs, rhs);
+            }
+        }
+        Value::Instance(lhs) => {
+            if let Value::Instance(rhs) = right_value {
+                return Rc::ptr_eq(lhs, rhs);
+            }
         }
     }
     false

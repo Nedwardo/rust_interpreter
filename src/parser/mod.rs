@@ -1,5 +1,4 @@
 pub mod parser_error;
-use crate::error_utils::StageError;
 use crate::evaluator::environment::VariableBinding;
 use crate::expressions::BinaryOperator as BinaryOp;
 use crate::expressions::LogicalOperator as LogicalOp;
@@ -23,23 +22,26 @@ use std::vec::Vec;
 
 pub const fn logical_precedence(token_type: LogicalOp) -> usize {
     match token_type {
-        LogicalOp::And => 1,
-        LogicalOp::Or => 2,
+        LogicalOp::Or => 1,
+        LogicalOp::And => 2,
     }
 }
 
 pub const fn infix_precedence(token_type: BinaryOp) -> (usize, usize) {
     match token_type {
-        BinaryOp::Comma => (2, 3),
-        BinaryOp::QuestionMark | BinaryOp::Colon => (5, 4),
-        BinaryOp::EqualEqual | BinaryOp::BangEqual => (6, 7),
+        BinaryOp::Comma => (3, 4),
+        BinaryOp::EqualEqual | BinaryOp::BangEqual => (7, 8),
         BinaryOp::Less
         | BinaryOp::LessEqual
         | BinaryOp::Greater
-        | BinaryOp::GreaterEqual => (8, 9),
-        BinaryOp::Plus | BinaryOp::Minus => (10, 11),
-        BinaryOp::Star | BinaryOp::Slash => (12, 13),
+        | BinaryOp::GreaterEqual => (9, 10),
+        BinaryOp::Plus | BinaryOp::Minus => (11, 12),
+        BinaryOp::Star | BinaryOp::Slash => (13, 14),
     }
+}
+
+pub const fn tenary_precedence() -> (usize, usize) {
+    (6, 5)
 }
 
 operator_subset!(Keyword, {Var, Fun, Print, If, While, For, Break, Return, Class} );
@@ -77,8 +79,11 @@ impl TokenCursor {
                 self.checked_tokens.clear();
                 Ok(self.next().expect("Unwrapping peeked value"))
             }
-            Some(t) => Err(Error::unexpected_token(*t, &self.checked_tokens)),
-            None => Err(Error::expected_token(&self.checked_tokens)),
+            Some(t) => Err(Error::UnexpectedToken {
+                token: *t,
+                expected_token_types: self.checked_tokens.clone(),
+            }),
+            None => Err(Error::EOFWhileExpecting(self.checked_tokens.clone())),
         }
     }
 
@@ -93,13 +98,15 @@ impl TokenCursor {
         &mut self,
     ) -> Result<(Op, Span), Error> {
         self.checked_tokens.extend(Op::VARIANTS);
-        let token = self
-            .tokens
-            .peek()
-            .ok_or_else(|| Error::expected_token(&self.checked_tokens))?;
+        let token = self.tokens.peek().ok_or_else(|| {
+            Error::EOFWhileExpecting(self.checked_tokens.clone())
+        })?;
         Op::try_from(token.token_kind)
             .map(|op| (op, token.span))
-            .map_err(|_| Error::unexpected_token(*token, &self.checked_tokens))
+            .map_err(|_| Error::UnexpectedToken {
+                token: *token,
+                expected_token_types: self.checked_tokens.clone(),
+            })
     }
 
     fn consume_semicolon_or_eof(&mut self) -> Result<(), Error> {
@@ -109,16 +116,13 @@ impl TokenCursor {
         Ok(())
     }
 
-    fn unexpected(&self, token: &Token) -> Error {
-        Error::unexpected_token(*token, &self.checked_tokens)
-    }
-
     fn failed_to_match(&mut self) -> Error {
         match self.tokens.peek() {
-            Some(token) => {
-                Error::unexpected_token(*token, &self.checked_tokens)
-            }
-            None => Error::expected_token(&self.checked_tokens),
+            Some(token) => Error::UnexpectedToken {
+                token: *token,
+                expected_token_types: self.checked_tokens.clone(),
+            },
+            None => Error::EOFWhileExpecting(self.checked_tokens.clone()),
         }
     }
 }
@@ -127,13 +131,14 @@ pub struct Parser<'a> {
     source: &'a str,
     tokens: TokenCursor,
     loop_depth: usize,
+    errors: Vec<Error>,
 }
 
 pub fn parse(
     source: &str,
     tokens: Vec<Token>,
-) -> Result<Vec<Statement<'_>>, StageError> {
-    Ok(Parser::new(source, tokens).parse()?)
+) -> Result<Vec<Statement<'_>>, Vec<Error>> {
+    Parser::new(source, tokens).parse()
 }
 
 impl<'a> Parser<'a> {
@@ -142,64 +147,59 @@ impl<'a> Parser<'a> {
             source,
             tokens: TokenCursor::new(tokens.into_iter()),
             loop_depth: 0,
+            errors: Vec::new(),
         }
     }
 
-    fn parse(&mut self) -> Result<Vec<Statement<'a>>, Error> {
+    fn parse(&mut self) -> Result<Vec<Statement<'a>>, Vec<Error>> {
         let mut statements = Vec::new();
-        let mut errors = Vec::new();
         while self.tokens.peek().is_some() {
-            match self.statement() {
-                Ok(statement) => statements.push(statement),
-                Err(e) => errors.push(e),
+            if let Some(statement) = self.declaration() {
+                statements.push(statement);
             }
         }
 
-        if !errors.is_empty() {
-            return Err(Error::block_error(errors));
+        if self.errors.is_empty() {
+            Ok(statements)
+        } else {
+            Err(self.errors.clone())
         }
-        Ok(statements)
     }
 
-    fn statement(&mut self) -> Result<Statement<'a>, Error> {
-        if self.tokens.peek().is_none() {
-            return Err(Error::unexpected_eof("Start of statement"));
-        }
-        if self.tokens.consume_if(KT::LeftBrace).is_ok() {
-            self.block()
-        } else {
-            self.keyword()
+    fn declaration(&mut self) -> Option<Statement<'a>> {
+        match self.statement() {
+            Ok(statement) => Some(statement),
+            Err(e) => {
+                self.errors.push(e);
+                self.synchronise();
+                None
+            }
         }
     }
 
     fn block(&mut self) -> Result<Statement<'a>, Error> {
         debug!("Block");
         let mut members = Vec::new();
-        let mut errors = Vec::new();
         while let Some(next_token) = self.tokens.peek()
             && next_token.token_kind != KT::RightBrace
         {
-            let statement = self.statement();
-            match statement {
-                Ok(s) => members.push(s),
-                Err(err) => {
-                    if err.synchronise {
-                        self.synchronise();
-                    }
-                    errors.push(err);
-                }
+            if let Some(statement) = self.declaration() {
+                members.push(statement);
             }
-            trace!("End of statement in block");
         }
-
-        if let Err(e) = self.tokens.consume_if(KT::RightBrace) {
-            errors.push(e);
-        }
-
-        if !errors.is_empty() {
-            return Err(Error::block_error(errors));
-        }
+        self.tokens.consume_if(KT::RightBrace)?;
         Ok(Statement::Group(members))
+    }
+
+    fn statement(&mut self) -> Result<Statement<'a>, Error> {
+        if self.tokens.peek().is_none() {
+            return Err(Error::UnexpectedEOF("Start of statement"));
+        }
+        if self.tokens.consume_if(KT::LeftBrace).is_ok() {
+            self.block()
+        } else {
+            self.keyword()
+        }
     }
 
     fn keyword(&mut self) -> Result<Statement<'a>, Error> {
@@ -209,15 +209,14 @@ impl<'a> Parser<'a> {
             self.tokens.consume_semicolon_or_eof()?;
             return Ok(statement);
         };
-        let token = self.tokens.next().expect("Unwrapping a peeked value");
+        let _ = self.tokens.next();
 
         let statement = match keyword {
             Keyword::Class => self.class_declaration()?,
             Keyword::Var => {
-                trace!("Var statement");
-                let declaration = self.declaration()?;
+                debug!("Var statement");
+                let declaration = self.var_declaration()?;
                 self.tokens.consume_semicolon_or_eof()?;
-                trace!("End of var statement");
                 declaration
             }
             Keyword::Fun => self.function_declaration(span)?,
@@ -231,8 +230,7 @@ impl<'a> Parser<'a> {
             Keyword::For => self.for_statement()?,
             Keyword::Break => {
                 if self.loop_depth == 0 {
-                    debug!("Break used outside of loop");
-                    return Err(self.tokens.unexpected(&token));
+                    self.errors.push(Error::BreakUsedOutsideOfLoop(span));
                 }
                 self.tokens.consume_semicolon_or_eof()?;
                 Statement::Break(span)
@@ -281,18 +279,21 @@ impl<'a> Parser<'a> {
     ) -> Result<Statement<'a>, Error> {
         debug!("Function");
         let is_named = matches!(self.tokens.peek(), Some(t) if t.token_kind == LT::Identifier);
+
         if is_named {
             let span = self.tokens.consume_identifier_span()?;
             let binding = VariableBinding::from_span(span, self.source);
-            Ok(Statement::Function(self.function(binding, false)?))
+            self.function(binding, false).map(Statement::Function)
         } else {
-            Ok(Statement::Expression(Expr::lambda(self.function(
+            self.function(
                 VariableBinding {
                     span,
                     name: "lambda",
                 },
                 false,
-            )?)))
+            )
+            .map(Expr::lambda)
+            .map(Statement::Expression)
         }
     }
 
@@ -305,9 +306,11 @@ impl<'a> Parser<'a> {
 
         let mut params = Vec::new();
         while let Ok(param) = self.tokens.consume_identifier_span() {
-            params.push(VariableBinding::from_span(param, self.source));
-            if params.len() >= 255 {
-                return Err(Error::too_many_arguments(binding.span, true));
+            if params.len() < 255 {
+                params.push(VariableBinding::from_span(param, self.source));
+            }
+            if params.len() == 254 {
+                self.errors.push(Error::TooManyArguments(binding.span));
             }
             if self.tokens.consume_if(KT::Comma).is_err() {
                 break;
@@ -316,7 +319,12 @@ impl<'a> Parser<'a> {
 
         self.tokens.consume_if(KT::RightParen)?;
         self.tokens.consume_if(KT::LeftBrace)?;
+
+        let loop_depth = self.loop_depth;
+        self.loop_depth = 0;
         let body = self.block()?;
+        self.loop_depth = loop_depth;
+
         let kind = if class_function && binding.name == "init" {
             FunctionKind::custom_constructor
         } else {
@@ -329,7 +337,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn declaration(&mut self) -> Result<Statement<'a>, Error> {
+    fn var_declaration(&mut self) -> Result<Statement<'a>, Error> {
         debug!("Declaration");
         let span = self.tokens.consume_identifier_span()?;
         let binding = VariableBinding::from_span(span, self.source);
@@ -385,7 +393,7 @@ impl<'a> Parser<'a> {
         let mut next_token = self
             .tokens
             .peek()
-            .ok_or(Error::unexpected_eof("For statement"))?;
+            .ok_or(Error::UnexpectedEOF("For statement"))?;
         let span = next_token.span;
 
         let initialiser = if let Some(token) = self.tokens.peek()
@@ -393,7 +401,7 @@ impl<'a> Parser<'a> {
         {
             None
         } else if self.tokens.consume_if(KT::Var).is_ok() {
-            Some(self.declaration()?)
+            Some(self.var_declaration()?)
         } else {
             Some(self.expression(0).map(Statement::Expression)?)
         };
@@ -404,7 +412,7 @@ impl<'a> Parser<'a> {
         next_token = self
             .tokens
             .peek()
-            .ok_or(Error::unexpected_eof("For statement"))?;
+            .ok_or(Error::UnexpectedEOF("For statement"))?;
         let condition = match next_token.token_kind {
             TT::Keyword(KT::Semicolon) => None,
             _ => Some(self.expression(0)?),
@@ -415,7 +423,7 @@ impl<'a> Parser<'a> {
         next_token = self
             .tokens
             .peek()
-            .ok_or(Error::unexpected_eof("For statement"))?;
+            .ok_or(Error::UnexpectedEOF("For statement"))?;
         let increment = match next_token.token_kind {
             TT::Keyword(KT::Semicolon) => None,
             _ => Some(self.expression(0)?),
@@ -440,7 +448,7 @@ impl<'a> Parser<'a> {
         let return_expr = match self
             .tokens
             .peek()
-            .ok_or(Error::unexpected_eof("Return statement"))?
+            .ok_or(Error::UnexpectedEOF("Return statement"))?
             .token_kind
         {
             TT::Keyword(KT::Semicolon) => None,
@@ -472,7 +480,11 @@ impl<'a> Parser<'a> {
                 ExprKind::Get(Get { object, target }) => {
                     Ok(Expr::set(object, target, Box::new(rhs), token.span))
                 }
-                _ => Err(Error::invalid_assignment_target(token.span)),
+                _ => {
+                    self.errors
+                        .push(Error::InvalidAssignmentTarget(token.span));
+                    Ok(lhs)
+                }
             }
         } else {
             Ok(lhs)
@@ -484,7 +496,7 @@ impl<'a> Parser<'a> {
         current_precedence: usize,
     ) -> Result<Expr<'a>, Error> {
         debug!("Logical: {:?}", self.tokens.peek());
-        let mut lhs = self.build_binary(current_precedence)?;
+        let mut lhs = self.build_tenary(current_precedence)?;
 
         while let Ok((infix, span)) = self.tokens.peek_token_subset() {
             let precedence = logical_precedence(infix);
@@ -497,6 +509,37 @@ impl<'a> Parser<'a> {
             lhs = Expr::logical(Box::new(lhs), infix, Box::new(rhs), span);
         }
         Ok(lhs)
+    }
+
+    pub fn build_tenary(
+        &mut self,
+        current_precedence: usize,
+    ) -> Result<Expr<'a>, Error> {
+        debug!("Tenary");
+        let mut condition = self.build_binary(current_precedence)?;
+
+        while self
+            .tokens
+            .peek()
+            .is_some_and(|next_token| next_token.token_kind == KT::QuestionMark)
+        {
+            let (l_precedence, r_precedence) = tenary_precedence();
+            if l_precedence < current_precedence {
+                break;
+            }
+            self.tokens.next();
+
+            let truthy_branch = self.expression(r_precedence)?;
+            self.tokens.consume_if(KT::Colon)?;
+            let falsy_branch = self.expression(r_precedence)?;
+            condition = Expr::tenary(
+                Box::new(condition),
+                Box::new(truthy_branch),
+                Box::new(falsy_branch),
+            );
+        }
+
+        Ok(condition)
     }
 
     pub fn build_binary(
@@ -598,15 +641,19 @@ impl<'a> Parser<'a> {
         } else if let Ok(token) = self.tokens.consume_if(LT::Number) {
             let sub_string = &self.source[token.span.0..token.span.1];
             sub_string.parse::<f64>().map_or_else(
-                |_e| Err(Error::not_a_number(token.span)),
+                |_e| {
+                    self.errors.push(Error::NotANumber(token.span));
+                    Ok(Expr::literal(Value::Nil, token.span))
+                },
                 |v| Ok(Expr::literal(Value::Number(v), token.span)),
             )
         } else {
             let error = match self.tokens.peek() {
-                Some(token) => {
-                    Error::unexpected_token(*token, &self.tokens.checked_tokens)
-                }
-                None => Error::unexpected_eof("Value"),
+                Some(token) => Error::UnexpectedToken {
+                    token: *token,
+                    expected_token_types: self.tokens.checked_tokens.clone(),
+                },
+                None => Error::UnexpectedEOF("Value"),
             };
             Err(error)
         }
@@ -619,11 +666,14 @@ impl<'a> Parser<'a> {
         while let Some(next) = self.tokens.peek()
             && next.token_kind != KT::RightParen
         {
-            arguments.push(self.expression(5)?);
-            if arguments.len() >= 255 {
-                return Err(Error::too_many_arguments(
+            let arg = self.expression(5)?;
+
+            if arguments.len() < 255 {
+                arguments.push(arg);
+            }
+            if arguments.len() == 254 {
+                self.errors.push(Error::TooManyArguments(
                     arguments[arguments.len() - 1].span,
-                    false,
                 ));
             }
             if self.tokens.consume_if(KT::Comma).is_err() {
@@ -644,13 +694,16 @@ impl<'a> Parser<'a> {
             }
             if self.tokens.peek().is_some_and(|next_token| {
                 [
+                    TT::Keyword(KT::RightBrace),
                     TT::Keyword(KT::Class),
                     TT::Keyword(KT::Fun),
                     TT::Keyword(KT::Var),
                     TT::Keyword(KT::For),
+                    TT::Keyword(KT::If),
                     TT::Keyword(KT::While),
                     TT::Keyword(KT::Print),
                     TT::Keyword(KT::Return),
+                    TT::Keyword(KT::Break),
                 ]
                 .contains(&next_token.token_kind)
             }) {

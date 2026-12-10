@@ -12,7 +12,8 @@ use crate::expressions::Statement::{
 };
 use crate::expressions::{
     Assignment, Binary, Call, ClassDeclaration, Expr, ExprKind,
-    FunctionDeclaration, FunctionKind, Get, Logical, Set, Statement, Unary,
+    FunctionDeclaration, FunctionKind, Get, Logical, Set, Statement, Tenary,
+    Unary,
 };
 
 #[derive(Debug)]
@@ -227,10 +228,23 @@ impl<'a> Resolver<'a> {
                 }
                 Ok(locals)
             }
+            ExprKind::Unary(Unary { expr, .. }) => {
+                self.resolve_expression(expr)
+            }
             ExprKind::Binary(Binary { left, right, .. })
             | ExprKind::Logical(Logical { left, right, .. }) => {
                 let mut locals = self.resolve_expression(left)?;
                 locals.extend(self.resolve_expression(right)?);
+                Ok(locals)
+            }
+            ExprKind::Tenary(Tenary {
+                condition,
+                truthy_branch,
+                falsy_branch,
+            }) => {
+                let mut locals = self.resolve_expression(condition)?;
+                locals.extend(self.resolve_expression(truthy_branch)?);
+                locals.extend(self.resolve_expression(falsy_branch)?);
                 Ok(locals)
             }
             ExprKind::Call(Call { callee, arguments }) => {
@@ -262,9 +276,6 @@ impl<'a> Resolver<'a> {
             }
             ExprKind::Lambda(function) => {
                 self.resolve_function(function, FunctionState::Function)
-            }
-            ExprKind::Unary(Unary { expr, .. }) => {
-                self.resolve_expression(expr)
             }
             ExprKind::Literal(_) => Ok(HashMap::new()),
             ExprKind::Get(Get { object, .. }) => {

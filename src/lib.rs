@@ -50,7 +50,7 @@ pub fn run<'a, W: fmt::Write + Debug>(
     let tokens = scan(script)
         .map_err(|err| HydratedStageError::hydrate_errors(err, script))?;
     let statements = parse(script, tokens)
-        .map_err(|err| HydratedStageError::hydrate_error(&err, script))?;
+        .map_err(|err| HydratedStageError::hydrate_errors(err, script))?;
     trace!("Statments: {statements:#?}");
     let locals = resolve(&statements)
         .map_err(|err| HydratedStageError::hydrate_error(&err, script))?;
