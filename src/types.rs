@@ -198,19 +198,4 @@ impl Value<'_> {
             Self::Instance(..) => "Instance",
         }
     }
-
-    #[must_use]
-    pub fn cast_to_string(&self) -> String {
-        match self {
-            Self::String(value) => value.clone(),
-            Self::Number(value) => format!("{value}"),
-            Self::Boolean(value) => format!("{value}"),
-            Self::Nil => "nil".to_owned(),
-            Self::Function(..) => "Function".to_owned(),
-            Self::Class(class) => class.binding.name.to_owned(),
-            Self::Instance(instance) => {
-                format!("{} instance", instance.borrow().class.binding.name)
-            }
-        }
-    }
 }
