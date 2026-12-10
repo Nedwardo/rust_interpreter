@@ -324,6 +324,7 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                     ));
                 }
             }
+            BinaryOperator::Comma => return Ok(right_value),
             _ => {}
         }
 
