@@ -16,6 +16,7 @@ use crate::token_type::TokenType as TT;
 use crate::token_type::TokenTypeSubset;
 use crate::types::Value;
 use log::debug;
+use log::trace;
 use std::iter::Peekable;
 use std::vec::IntoIter;
 use std::vec::Vec;
@@ -188,6 +189,7 @@ impl<'a> Parser<'a> {
                     errors.push(err);
                 }
             }
+            trace!("End of statement in block");
         }
 
         if let Err(e) = self.tokens.consume_if(KT::RightBrace) {
@@ -212,8 +214,10 @@ impl<'a> Parser<'a> {
         let statement = match keyword {
             Keyword::Class => self.class_declaration()?,
             Keyword::Var => {
+                trace!("Var statement");
                 let declaration = self.declaration()?;
                 self.tokens.consume_semicolon_or_eof()?;
+                trace!("End of var statement");
                 declaration
             }
             Keyword::Fun => self.function_declaration(span)?,
@@ -226,7 +230,8 @@ impl<'a> Parser<'a> {
             Keyword::While => self.while_statement()?,
             Keyword::For => self.for_statement()?,
             Keyword::Break => {
-                if self.loop_depth != 0 {
+                if self.loop_depth == 0 {
+                    debug!("Break used outside of loop");
                     return Err(self.tokens.unexpected(&token));
                 }
                 self.tokens.consume_semicolon_or_eof()?;
@@ -359,14 +364,17 @@ impl<'a> Parser<'a> {
     }
 
     fn while_statement(&mut self) -> Result<Statement<'a>, Error> {
+        trace!("While loop - condition");
         self.tokens.consume_if(KT::LeftParen)?;
         let condition = self.expression(0)?;
         self.tokens.consume_if(KT::RightParen)?;
+        trace!("While loop - body");
 
         self.loop_depth += 1;
         let body = Box::new(self.statement()?);
         self.loop_depth -= 1;
 
+        trace!("Finished while loop");
         Ok(Statement::While { condition, body })
     }
 
