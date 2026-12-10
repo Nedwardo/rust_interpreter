@@ -423,7 +423,9 @@ impl<'a> Parser<'a> {
         self.tokens.consume_if(KT::RightParen)?;
         debug!("For body");
 
+        self.loop_depth += 1;
         let body = Box::new(self.statement()?);
+        self.loop_depth -= 1;
 
         Ok(Statement::r#for(
             initialiser,

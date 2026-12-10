@@ -340,4 +340,32 @@ mod integration_tests {
         assert!(matches!(result.unwrap().unwrap(), Value::Nil));
         assert_eq!(output, "outer\n");
     }
+
+    #[test]
+    fn break_inside_while_loop() {
+        let lox_script = "var i = 0; \
+        while (i < 10) { \
+            i = i + 1; \
+            break; \
+        } \
+        print i;";
+        let mut output = String::new();
+
+        let result = run(lox_script, &mut output);
+
+        result.unwrap();
+        assert_eq!(output, "1\n");
+    }
+
+    #[test]
+    fn break_inside_for_loop() {
+        let lox_script =
+            "for (var i = 0; i < 10; i = i + 1) { print i; break; }";
+        let mut output = String::new();
+
+        let result = run(lox_script, &mut output);
+
+        result.unwrap();
+        assert_eq!(output, "0\n");
+    }
 }
