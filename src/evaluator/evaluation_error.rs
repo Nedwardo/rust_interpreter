@@ -8,8 +8,8 @@ const STAGE: &str = "Evaluation";
 
 pub enum Interrupt<'a> {
     Error(EvaluationError<'a>),
-    Return { span: Span, value: Value<'a> },
-    Break(Span),
+    Return { value: Value<'a> },
+    Break,
 }
 
 impl<'a> From<EvaluationError<'a>> for Interrupt<'a> {
@@ -55,8 +55,6 @@ pub enum EvaluationError<'a> {
         target: VariableBinding<'a>,
     },
     SuperClassMustBeClass(Span),
-    ReturnUsedOutsideOfFunction(Span),
-    BreakUsedOutsideOfLoop(Span),
 }
 
 impl EvaluationError<'_> {
@@ -68,9 +66,7 @@ impl EvaluationError<'_> {
             | Self::UninitialisedVariable(VariableBinding { span, .. })
             | Self::NonFunctionCalled { span }
             | Self::IncorrectArgumentCount { span, .. }
-            | Self::SuperClassMustBeClass(span)
-            | Self::ReturnUsedOutsideOfFunction(span)
-            | Self::BreakUsedOutsideOfLoop(span) => *span,
+            | Self::SuperClassMustBeClass(span) => *span,
             Self::NoninstancePropertyAccess { object, attribute } => {
                 (object.0, attribute.1)
             }
@@ -132,12 +128,6 @@ impl EvaluationError<'_> {
             }
             Self::SuperClassMustBeClass(..) => {
                 "Superclass must be a class".to_owned()
-            }
-            Self::ReturnUsedOutsideOfFunction(..) => {
-                "Return must be used inside of function".to_owned()
-            }
-            Self::BreakUsedOutsideOfLoop(..) => {
-                "Break must be used inside a loop".to_owned()
             }
         }
     }

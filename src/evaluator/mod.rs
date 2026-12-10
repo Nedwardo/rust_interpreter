@@ -38,9 +38,11 @@ pub fn evaluate<'a, W: Write + Debug>(
         eval.evaluate_statements(statements)
             .map_err(|err| match err {
                 Interrupt::Error(e) => e,
-                Interrupt::Break(span) => Error::BreakUsedOutsideOfLoop(span),
-                Interrupt::Return { span, .. } => {
-                    Error::ReturnUsedOutsideOfFunction(span)
+                Interrupt::Break => {
+                    unreachable!("parser rejects `break` outside a loop")
+                }
+                Interrupt::Return { .. } => {
+                    unreachable!("resolver rejects `return` outside a function")
                 }
             });
     result.map_err(Into::into)
@@ -130,19 +132,18 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                     trace!("Looping!");
                     let result = self.eval(body);
                     match result {
-                        Err(Interrupt::Break(_)) => return Ok(None),
+                        Err(Interrupt::Break) => return Ok(None),
                         Err(e) => return Err(e),
                         _ => {}
                     }
                 }
             }
-            Statement::Break(span) => {
+            Statement::Break => {
                 trace!("Break");
-                return Err(Interrupt::Break(*span));
+                return Err(Interrupt::Break);
             }
             Statement::Return {
-                span,
-                value: value_expr,
+                value: value_expr, ..
             } => {
                 trace!("Return");
                 let return_value = match value_expr {
@@ -151,7 +152,6 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 };
 
                 return Err(Interrupt::Return {
-                    span: *span,
                     value: return_value,
                 });
             }
@@ -451,8 +451,8 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                 match result {
                     Ok(_) => Ok(Value::Nil),
                     Err(Interrupt::Return { value, .. }) => Ok(value),
-                    Err(Interrupt::Break(span)) => {
-                        Err(Error::BreakUsedOutsideOfLoop(span))
+                    Err(Interrupt::Break) => {
+                        unreachable!("parser rejects `break` outside a loop")
                     }
                     Err(Interrupt::Error(e)) => Err(e),
                 }
@@ -476,8 +476,8 @@ impl<'a, 'b, W: Write + Debug> Evaluator<'a, 'b, W> {
                         .expect("Constructor guarantees instance")
                         .clone()),
 
-                    Err(Interrupt::Break(span)) => {
-                        Err(Error::BreakUsedOutsideOfLoop(span))
+                    Err(Interrupt::Break) => {
+                        unreachable!("parser rejects `break` outside a loop")
                     }
                     Err(Interrupt::Error(e)) => Err(e),
                 }

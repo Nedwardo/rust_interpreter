@@ -152,7 +152,7 @@ impl<'a> Resolver<'a> {
         statement: &Statement<'a>,
     ) -> Result<LookupMap<'a>, Error<'a>> {
         match statement {
-            Break(_) => Ok(HashMap::new()),
+            Break => Ok(HashMap::new()),
             Declaration {
                 binding,
                 expression,
@@ -297,33 +297,7 @@ impl<'a> Resolver<'a> {
                         }))
                 }
             }
-            ExprKind::Super { binding, .. } => {
-                if matches!(self.current_class_state, ClassState::None) {
-                    return Err(Error::SuperUsedOutsideOfClass(binding.span));
-                } else if matches!(self.current_class_state, ClassState::Class)
-                {
-                    return Err(Error::SuperUsedOutsideOfSubclass(
-                        binding.span,
-                    ));
-                }
-                let mut lookup_map = self
-                    .resolve_local(binding.name)
-                    .map_or_else(HashMap::new, |depth| {
-                        HashMap::from([(binding.clone(), depth)])
-                    });
-
-                let this_binding = VariableBinding {
-                    span: binding.span,
-                    name: "this",
-                };
-                let depth = self
-                    .resolve_local("this")
-                    .expect("If super is defined, this must be too");
-
-                lookup_map.insert(this_binding, depth);
-
-                Ok(lookup_map)
-            }
+            ExprKind::Super { binding, .. } => self.resolve_super(binding),
         }
     }
 
@@ -406,6 +380,34 @@ impl<'a> Resolver<'a> {
 
         trace!("{fields:?}");
         Ok(fields)
+    }
+
+    fn resolve_super(
+        &self,
+        binding: &VariableBinding<'a>,
+    ) -> Result<LookupMap<'a>, Error<'a>> {
+        if matches!(self.current_class_state, ClassState::None) {
+            return Err(Error::SuperUsedOutsideOfClass(binding.span));
+        } else if matches!(self.current_class_state, ClassState::Class) {
+            return Err(Error::SuperUsedOutsideOfSubclass(binding.span));
+        }
+        let mut lookup_map = self
+            .resolve_local(binding.name)
+            .map_or_else(HashMap::new, |depth| {
+                HashMap::from([(binding.clone(), depth)])
+            });
+
+        let this_binding = VariableBinding {
+            span: binding.span,
+            name: "this",
+        };
+        let depth = self
+            .resolve_local("this")
+            .expect("If super is defined, this must be too");
+
+        lookup_map.insert(this_binding, depth);
+
+        Ok(lookup_map)
     }
 
     fn resolve_local(&self, name: &'a str) -> Option<usize> {

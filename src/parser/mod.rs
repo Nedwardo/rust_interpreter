@@ -233,7 +233,7 @@ impl<'a> Parser<'a> {
                     self.errors.push(Error::BreakUsedOutsideOfLoop(span));
                 }
                 self.tokens.consume_semicolon_or_eof()?;
-                Statement::Break(span)
+                Statement::Break
             }
             Keyword::Return => self.return_statement(span)?,
         };
